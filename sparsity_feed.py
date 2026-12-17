@@ -1,0 +1,805 @@
+#!/usr/bin/env python3
+"""Sparsity Perps local feed.
+
+Serves macro readings and headline headwind/tailwind scores to the
+Sparsity Perps page. Standard library only. Run:
+
+    python3 sparsity_feed.py            # listens on http://127.0.0.1:8787
+
+Endpoints
+  GET /macro                       readings + geo/equity/macro headline scores
+  GET /narrative?coin=ENA          coin headline count, sentiment, flags
+  GET /fundamentals?coin=ENA       DefiLlama TVL, fees, revenue + CoinGecko supply, FDV
+  GET /hl?coin=ENA                 positioning of the top Hyperliquid traders in one coin
+  GET /hl/top                      what the top Hyperliquid traders hold across coins
+  GET /hl/oi?coin=xyz:TSLA         open interest history the feed recorded (HL has no OI history API)
+  Equities: pass HIP-3 names like xyz:TSLA. Fundamentals then come from SEC filings,
+  narrative from stock headlines. Set SPARSITY_SEC_UA="Your Name you@mail.com" (SEC asks for it).
+  GET|POST /proxy?u=<url>          relays Binance, Hyperliquid and Coinbase calls when the browser
+                                   cannot reach them directly (ad blockers, VPNs, CORS)
+  GET /health                      ok
+  GET /                            the Sparsity Perps page, if sparsity-perps.html sits next to this script
+
+Data: Yahoo Finance chart API (futures, not cash), Google News RSS,
+DefiLlama free API, CoinGecko public API, Hyperliquid info API and the
+undocumented leaderboard file (cached once a day next to this script).
+
+Options: python3 sparsity_feed.py [port] [cohort_size]
+"""
+import json, os, re, sys, time, threading
+from pathlib import Path
+import urllib.request, urllib.parse, urllib.error, webbrowser
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8787
+COHORT = int(sys.argv[2]) if len(sys.argv) > 2 else 150
+UA = {"User-Agent": "Mozilla/5.0"}
+CACHE, LOCK = {}, threading.Lock()
+
+
+def cached(key, ttl, fn):
+    with LOCK:
+        hit = CACHE.get(key)
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1]
+    val = fn()
+    with LOCK:
+        CACHE[key] = (time.time(), val)
+    return val
+
+
+def get(url, timeout=10):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def getj(url, timeout=20):
+    return json.loads(get(url, timeout))
+
+
+def post(url, obj, timeout=15):
+    req = urllib.request.Request(url, data=json.dumps(obj).encode(),
+                                 headers=dict(UA, **{"Content-Type": "application/json"}))
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+# ---------- fundamentals (DefiLlama free + CoinGecko public) ----------
+LLAMA = "https://api.llama.fi"
+GECKO = "https://api.coingecko.com/api/v3"
+
+
+def llama_protocols():
+    return cached("llama:protocols", 6 * 3600, lambda: getj(LLAMA + "/protocols", 60))
+
+
+def llama_chains():
+    return cached("llama:chains", 6 * 3600, lambda: getj(LLAMA + "/v2/chains", 30))
+
+
+def gecko_coin(coin):
+    def find():
+        res = getj(GECKO + "/search?query=" + urllib.parse.quote(coin))
+        hits = [c for c in res.get("coins", []) if (c.get("symbol") or "").upper() == coin]
+        hits.sort(key=lambda c: c.get("market_cap_rank") or 10 ** 9)
+        if not hits:
+            return None
+        cid = hits[0]["id"]
+        return getj(GECKO + "/coins/%s?localization=false&tickers=false&community_data=false"
+                    "&developer_data=false&sparkline=false" % cid)
+    return cached("gecko:" + coin, 600, find)
+
+
+def llama_fees(slug, dtype):
+    def f():
+        d = getj(LLAMA + "/summary/fees/%s?dataType=%s&excludeTotalDataChart=true"
+                 "&excludeTotalDataChartBreakdown=true" % (urllib.parse.quote(slug), dtype))
+        return {k: d.get(k) for k in ("total24h", "total7d", "total30d", "totalAllTime")}
+    try:
+        return cached("fees:%s:%s" % (slug, dtype), 1800, f)
+    except Exception:
+        return None
+
+
+def fundamentals(coin, warn):
+    if ":" in coin:
+        return equity_fundamentals(coin, warn)
+    coin = re.sub(r"[^A-Z0-9]", "", coin.upper())[:15]
+    out = {"coin": coin}
+    g = None
+    try:
+        g = gecko_coin(coin)
+    except Exception as e:
+        warn.append("CoinGecko: %s" % e)
+    gid = None
+    if g:
+        md = g.get("market_data") or {}
+        usd = lambda k: (md.get(k) or {}).get("usd") if isinstance(md.get(k), dict) else md.get(k)
+        gid = g.get("id")
+        out.update({
+            "name": g.get("name"), "gecko_id": gid, "categories": (g.get("categories") or [])[:3],
+            "mcap": usd("market_cap"), "fdv": usd("fully_diluted_valuation"), "volume24h": usd("total_volume"),
+            "circ": md.get("circulating_supply"), "total": md.get("total_supply"), "max": md.get("max_supply"),
+            "ath": usd("ath"), "ath_chg_pct": usd("ath_change_percentage"),
+            "chg_30d_pct": md.get("price_change_percentage_30d"), "chg_1y_pct": md.get("price_change_percentage_1y"),
+        })
+    # DefiLlama protocol match: gecko id first, then symbol
+    slug, tvl, cat = None, None, None
+    try:
+        prots = llama_protocols()
+        cands = [p for p in prots if gid and p.get("gecko_id") == gid] or \
+                [p for p in prots if (p.get("symbol") or "").upper() == coin]
+        if cands:
+            parent = next((p.get("parentProtocol") for p in cands if p.get("parentProtocol")), None)
+            if parent:
+                fam = [p for p in prots if p.get("parentProtocol") == parent]
+                slug = parent.split("#", 1)[-1]
+                tvl = sum(p.get("tvl") or 0 for p in fam)
+                cat = max(fam, key=lambda p: p.get("tvl") or 0).get("category")
+                out["protocols"] = [p.get("name") for p in sorted(fam, key=lambda p: -(p.get("tvl") or 0))][:4]
+            else:
+                top = max(cands, key=lambda p: p.get("tvl") or 0)
+                slug, tvl, cat = top.get("slug"), top.get("tvl"), top.get("category")
+                out["protocols"] = [top.get("name")]
+    except Exception as e:
+        warn.append("DefiLlama protocols: %s" % e)
+    try:  # L1 tokens: chain TVL
+        ch = next((c for c in llama_chains() if (gid and c.get("gecko_id") == gid) or
+                   (c.get("tokenSymbol") or "").upper() == coin), None)
+        if ch:
+            out["chain"] = ch.get("name")
+            out["chain_tvl"] = ch.get("tvl")
+            if not slug:
+                slug, cat = ch.get("name", "").lower(), "Chain"
+    except Exception as e:
+        warn.append("DefiLlama chains: %s" % e)
+    out.update({"llama_slug": slug, "tvl": tvl, "category": cat})
+    if slug:
+        out["fees"] = llama_fees(slug, "dailyFees")
+        out["revenue"] = llama_fees(slug, "dailyRevenue")
+        out["holders_revenue"] = llama_fees(slug, "dailyHoldersRevenue")
+    # ratios
+    ann = lambda d: d["total30d"] * 365 / 30 if d and d.get("total30d") else None
+    mc = out.get("mcap")
+    af, ar, ah = ann(out.get("fees")), ann(out.get("revenue")), ann(out.get("holders_revenue"))
+    tv = out.get("tvl") or out.get("chain_tvl")
+    out["ratios"] = {
+        "fees_annual": af, "revenue_annual": ar, "holders_annual": ah,
+        "p_fees": mc / af if mc and af else None, "p_rev": mc / ar if mc and ar else None,
+        "holders_yield_pct": ah / mc * 100 if mc and ah else None,
+        "mcap_tvl": mc / tv if mc and tv else None,
+        "fdv_mcap": out["fdv"] / mc if mc and out.get("fdv") else None,
+        "circ_pct": out["circ"] / (out.get("max") or out.get("total")) * 100
+        if out.get("circ") and (out.get("max") or out.get("total")) else None,
+        "vol_mcap_pct": out["volume24h"] / mc * 100 if mc and out.get("volume24h") else None,
+        "fee_momentum": (out["fees"]["total7d"] * 30 / 7) / out["fees"]["total30d"]
+        if out.get("fees") and out["fees"].get("total7d") and out["fees"].get("total30d") else None,
+    }
+    return out
+
+
+# ---------- equity fundamentals (SEC EDGAR + Yahoo price) ----------
+SEC_UA = {"User-Agent": os.environ.get("SPARSITY_SEC_UA", "SparsityPerps research tool admin@localhost")}
+
+
+def sec_get(url, timeout=30):
+    req = urllib.request.Request(url, headers=SEC_UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def sec_tickers():
+    def f():
+        d = sec_get("https://www.sec.gov/files/company_tickers.json")
+        return {v["ticker"].upper(): (int(v["cik_str"]), v["title"]) for v in d.values()}
+    return cached("sec:tickers", 86400, f)
+
+
+def quarters(entries):
+    """Quarterly values from 10-Q/10-K facts. Handles 3-month entries and year-to-date
+    entries (cash flow), and derives Q4 from the annual figure."""
+    from datetime import date
+    by_start = {}
+    for e in entries:
+        if "start" not in e or "end" not in e:
+            continue
+        by_start.setdefault(e["start"], {})[e["end"]] = e["val"]
+    q, annual = {}, []
+    for start, ends in by_start.items():
+        d_start = date.fromisoformat(start)
+        prev_end, prev_val = d_start, 0.0
+        for end in sorted(ends):
+            d_end = date.fromisoformat(end)
+            if 80 <= (d_end - prev_end).days <= 100:  # a quarter, direct or as a year-to-date step
+                q.setdefault(end, (prev_end, d_end, ends[end] - prev_val))
+            if 350 <= (d_end - d_start).days <= 380:
+                annual.append((d_start, d_end, ends[end]))
+            prev_end, prev_val = d_end, ends[end]
+    for a_start, a_end, val in annual:  # Q4 = full year minus the three quarters inside it
+        key = a_end.isoformat()
+        if key in q:
+            continue
+        inside = [x for x in q.values() if x[0] >= a_start and x[1] < a_end]
+        if len(inside) == 3:
+            q[key] = (max(x[1] for x in inside), a_end, val - sum(x[2] for x in inside))
+    return sorted(q.values(), key=lambda x: x[1])
+
+
+def ttm(qs, off=0):
+    if len(qs) < 4 + off:
+        return None
+    last = qs[len(qs) - 4 - off: len(qs) - off]
+    if (last[-1][1] - last[0][0]).days > 380:
+        return None
+    return sum(x[2] for x in last)
+
+
+def fact(facts, names, unit="USD"):
+    g = facts.get("facts", {}).get("us-gaap", {})
+    for n in names:
+        if n in g and unit in g[n].get("units", {}):
+            return g[n]["units"][unit]
+    return []
+
+
+def equity_fundamentals(ticker, warn):
+    tk = ticker.split(":")[-1].upper()
+    out = {"coin": tk, "kind": "equity"}
+    try:
+        m = sec_tickers().get(tk) or sec_tickers().get(tk.replace(".", "-"))
+    except Exception as e:
+        warn.append("SEC tickers: %s" % e)
+        m = None
+    if not m:
+        out.update(kind="index", note="No SEC filer for %s. Index, commodity or a non-US listing." % tk)
+        return out
+    cik, title = m
+    out["name"] = title
+    try:
+        facts = cached("sec:facts:%d" % cik, 6 * 3600,
+                       lambda: sec_get("https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json" % cik, 60))
+    except Exception as e:
+        warn.append("SEC facts: %s" % e)
+        return out
+    rev_q = quarters(fact(facts, ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues",
+                                  "SalesRevenueNet", "RevenueFromContractWithCustomerIncludingAssessedTax"]))
+    ni_q = quarters(fact(facts, ["NetIncomeLoss", "ProfitLoss"]))
+    gp_q = quarters(fact(facts, ["GrossProfit"]))
+    ocf_q = quarters(fact(facts, ["NetCashProvidedByUsedInOperatingActivities"]))
+    cap_q = quarters(fact(facts, ["PaymentsToAcquirePropertyPlantAndEquipment"]))
+    rev, rev_prev, ni, gp = ttm(rev_q), ttm(rev_q, 4), ttm(ni_q), ttm(gp_q)
+    ocf, cap = ttm(ocf_q), ttm(cap_q)
+    sh = facts.get("facts", {}).get("dei", {}).get("EntityCommonStockSharesOutstanding", {}).get("units", {}).get("shares", [])
+    shares = None
+    if sh:
+        last_end = max(e["end"] for e in sh)
+        shares = sum(e["val"] for e in {(e["end"], e.get("frame") or e["accn"]): e for e in sh if e["end"] == last_end}.values())
+    px = hi52 = None
+    try:
+        url = "https://query1.finance.yahoo.com/v8/finance/chart/%s?interval=1d&range=5d" % urllib.parse.quote(tk.replace(".", "-"))
+        meta = json.loads(get(url))["chart"]["result"][0]["meta"]
+        px, hi52 = meta.get("regularMarketPrice"), meta.get("fiftyTwoWeekHigh")
+    except Exception as e:
+        warn.append("Yahoo price: %s" % e)
+    mcap = px * shares if px and shares else None
+    fcf = ocf - cap if ocf is not None and cap is not None else ocf
+    out.update({
+        "price": px, "shares": shares, "mcap": mcap,
+        "rev_ttm": rev, "rev_yoy_pct": (rev / rev_prev - 1) * 100 if rev and rev_prev else None,
+        "ni_ttm": ni, "gross_margin_pct": gp / rev * 100 if gp and rev else None,
+        "net_margin_pct": ni / rev * 100 if ni is not None and rev else None,
+        "fcf_ttm": fcf, "fcf_yield_pct": fcf / mcap * 100 if fcf is not None and mcap else None,
+        "pe": mcap / ni if mcap and ni and ni > 0 else None, "ps": mcap / rev if mcap and rev else None,
+        "from_52w_high_pct": (px / hi52 - 1) * 100 if px and hi52 else None,
+        "last_quarter_end": rev_q[-1][1].isoformat() if rev_q else None,
+    })
+    return out
+
+
+# ---------- Hyperliquid top-trader cohort ----------
+HL_INFO = "https://api.hyperliquid.xyz/info"
+LB_URL = "https://stats-data.hyperliquid.xyz/Mainnet/leaderboard"
+LB_FILE = Path(os.environ.get("SPARSITY_DATA", Path(__file__).parent)) / "hl_leaderboard.json"
+PAGE = Path(__file__).with_name("sparsity-perps.html")
+HLSNAP = {"status": "starting", "at": None, "positions": [], "cohort": [], "prev": {}, "error": ""}
+
+
+def win(row, name):
+    for w in row.get("windowPerformances") or []:
+        if isinstance(w, (list, tuple)) and len(w) == 2 and w[0] == name:
+            return w[1] or {}
+    return {}
+
+
+def load_leaderboard():
+    if not LB_FILE.exists() or time.time() - LB_FILE.stat().st_mtime > 86400:
+        HLSNAP["status"] = "downloading leaderboard"
+        LB_FILE.write_bytes(get(LB_URL, 180))
+    data = json.loads(LB_FILE.read_text())
+    return data.get("leaderboardRows", data) if isinstance(data, dict) else data
+
+
+def pick_cohort(rows, n):
+    out = []
+    for r in rows:
+        try:
+            av = float(r.get("accountValue") or 0)
+            m = win(r, "month")
+            pnl = float(m.get("pnl") or 0)
+            roi = float(m.get("roi") or 0)
+        except (TypeError, ValueError):
+            continue
+        if av >= 50_000 and pnl > 0:
+            out.append({"addr": r.get("ethAddress"), "name": r.get("displayName"), "account": av,
+                        "pnl_30d": pnl, "roi_30d": roi,
+                        "pnl_all": float(win(r, "allTime").get("pnl") or 0)})
+    out.sort(key=lambda x: -x["pnl_30d"])
+    for i, x in enumerate(out[:n]):
+        x["rank"] = i + 1
+    return out[:n]
+
+
+def hl_dexes():
+    """Main dex ("") plus every HIP-3 builder dex, where equity perps live."""
+    def f():
+        res = post(HL_INFO, {"type": "perpDexs"})
+        return [""] + [d["name"] for d in res if isinstance(d, dict) and d.get("name")]
+    try:
+        return cached("hl:dexes", 3600, f)
+    except Exception:
+        return [""]
+
+
+def norm(c):
+    """BTC, kPEPE -> PEPE, xyz:tsla -> xyz:TSLA"""
+    c = (c or "").strip()
+    if ":" in c:
+        d, t = c.split(":", 1)
+        return d.lower() + ":" + t.upper()
+    return c[1:].upper() if c.startswith("k") and c[1:].isupper() else c.upper()
+
+
+def scan_once():
+    cohort = pick_cohort(load_leaderboard(), COHORT)
+    dexes = hl_dexes()
+    pos = []
+    HLSNAP["status"] = "scanning %d wallets on %d dexes" % (len(cohort), len(dexes))
+    for t in cohort:
+      for dex in dexes:
+        try:
+            st = post(HL_INFO, {"type": "clearinghouseState", "user": t["addr"], "dex": dex})
+        except Exception:
+            time.sleep(1)
+            continue
+        for ap in st.get("assetPositions") or []:
+            p = ap.get("position") or {}
+            try:
+                szi = float(p.get("szi") or 0)
+            except ValueError:
+                continue
+            if not szi:
+                continue
+            lev = p.get("leverage") or {}
+            c = p.get("coin") or ""
+            if dex and ":" not in c:
+                c = dex + ":" + c
+            pos.append({"addr": t["addr"], "name": t["name"], "rank": t["rank"], "pnl_30d": t["pnl_30d"],
+                        "coin": norm(c), "dex": dex, "side": "long" if szi > 0 else "short",
+                        "size": abs(szi), "notional": float(p.get("positionValue") or 0),
+                        "entry": float(p.get("entryPx") or 0),
+                        "liq": float(p["liquidationPx"]) if p.get("liquidationPx") else None,
+                        "upnl": float(p.get("unrealizedPnl") or 0),
+                        "lev": lev.get("value"), "lev_type": lev.get("type")})
+        time.sleep(0.12)  # ~2 weight per call, stays under the 1,200 weight/min IP budget
+    prev = {c: v["net"] for c, v in aggregate_all(HLSNAP["positions"]).items()} if HLSNAP["positions"] else {}
+    HLSNAP.update(positions=pos, cohort=cohort, at=time.time(), prev=prev, status="live", error="")
+
+
+OIH = {}
+OI_FILE = LB_FILE.with_name("oi_history.json")
+
+
+def oi_sample():
+    now = time.time()
+    for dex in hl_dexes():
+        try:
+            meta, ctxs = post(HL_INFO, {"type": "metaAndAssetCtxs", "dex": dex})
+        except Exception:
+            continue
+        for a, cx in zip(meta.get("universe") or [], ctxs):
+            name = a.get("name") or ""
+            if dex and ":" not in name:
+                name = dex + ":" + name
+            try:
+                oi = float(cx.get("openInterest") or 0) * float(cx.get("markPx") or 0)
+            except (TypeError, ValueError):
+                continue
+            arr = OIH.setdefault(norm(name), [])
+            arr.append([int(now), round(oi), cx.get("funding"), cx.get("premium")])
+            cut = now - 21 * 86400
+            while arr and arr[0][0] < cut:
+                arr.pop(0)
+        time.sleep(0.3)
+    try:
+        OI_FILE.write_text(json.dumps(OIH))
+    except Exception:
+        pass
+
+
+def oi_loop():
+    try:
+        OIH.update(json.loads(OI_FILE.read_text()))
+    except Exception:
+        pass
+    while True:
+        try:
+            oi_sample()
+        except Exception:
+            pass
+        time.sleep(900)
+
+
+def scan_loop():
+    while True:
+        try:
+            scan_once()
+            time.sleep(300)
+        except Exception as e:
+            HLSNAP.update(status="error", error=str(e))
+            time.sleep(60)  # retry sooner after a failed scan
+
+
+def agg(ps, px=None):
+    L = [p for p in ps if p["side"] == "long"]
+    S = [p for p in ps if p["side"] == "short"]
+    ln, sn = sum(p["notional"] for p in L), sum(p["notional"] for p in S)
+    wavg = lambda arr, k: (sum(p[k] * p["notional"] for p in arr if p.get(k)) /
+                           sum(p["notional"] for p in arr if p.get(k))) if any(p.get(k) for p in arr) else None
+    levs = [float(p["lev"]) for p in ps if p.get("lev")]
+    return {"longs": len(L), "shorts": len(S), "long_notional": ln, "short_notional": sn,
+            "net": ln - sn, "long_pct": ln / (ln + sn) * 100 if ln + sn else None,
+            "sl_ratio_notional": sn / ln if ln else None, "sl_ratio_count": len(S) / len(L) if L else None,
+            "avg_entry_long": wavg(L, "entry"), "avg_entry_short": wavg(S, "entry"),
+            "avg_liq_long": wavg(L, "liq"), "avg_liq_short": wavg(S, "liq"),
+            "avg_lev": sum(levs) / len(levs) if levs else None,
+            "upnl_long": sum(p["upnl"] for p in L), "upnl_short": sum(p["upnl"] for p in S)}
+
+
+def aggregate_all(positions):
+    by = {}
+    for p in positions:
+        by.setdefault(p["coin"], []).append(p)
+    return {c: agg(v) for c, v in by.items()}
+
+
+def coin_key(c):
+    return norm(c)
+
+
+def hl_coin(coin):
+    coin = norm(re.sub(r"[^A-Za-z0-9:]", "", coin))
+    ps = [p for p in HLSNAP["positions"] if p["coin"] == coin]
+    a = agg(ps)
+    prev = HLSNAP["prev"].get(coin)
+    a["net_change"] = a["net"] - prev if prev is not None else None
+    top = sorted(ps, key=lambda p: -p["notional"])[:10]
+    return dict(a, coin=coin, status=HLSNAP["status"], at=HLSNAP["at"], cohort=len(HLSNAP["cohort"]),
+                holders=len({p["addr"] for p in ps}), top=top)
+
+
+def hl_top():
+    a = aggregate_all(HLSNAP["positions"])
+    rows = [dict(v, coin=coin_key(c)) for c, v in a.items()]
+    tot_l = sum(r["long_notional"] for r in rows)
+    tot_s = sum(r["short_notional"] for r in rows)
+    return {"status": HLSNAP["status"], "at": HLSNAP["at"], "cohort": len(HLSNAP["cohort"]),
+            "wallets_in_market": len({p["addr"] for p in HLSNAP["positions"]}),
+            "total_long": tot_l, "total_short": tot_s,
+            "most_long": sorted(rows, key=lambda r: -r["net"])[:10],
+            "most_short": sorted(rows, key=lambda r: r["net"])[:10],
+            "most_held": sorted(rows, key=lambda r: -(r["longs"] + r["shorts"]))[:10],
+            "error": HLSNAP["error"]}
+
+
+# ---------- macro (Yahoo futures) ----------
+YAHOO = {
+    "nq": "NQ=F", "es": "ES=F", "tnx": "^TNX", "dxy": "DX-Y.NYB",
+    "vix": "^VIX", "jpy": "JPY=X", "gold": "GC=F", "oil": "CL=F",
+}
+
+
+def yahoo(sym):
+    url = "https://query1.finance.yahoo.com/v8/finance/chart/%s?interval=1d&range=5d" % urllib.parse.quote(sym)
+    meta = json.loads(get(url))["chart"]["result"][0]["meta"]
+    px = meta.get("regularMarketPrice")
+    prev = meta.get("chartPreviousClose") or meta.get("previousClose")
+    return px, prev
+
+
+def macro_readings(warn):
+    q = {}
+    for k, s in YAHOO.items():
+        try:
+            q[k] = yahoo(s)
+        except Exception as e:  # keep going, report
+            warn.append("%s: %s" % (s, e))
+    pct = lambda k: round((q[k][0] / q[k][1] - 1) * 100, 3) if k in q and q[k][0] and q[k][1] else None
+    lvl = lambda k: round(q[k][0], 4) if k in q and q[k][0] else None
+    tnx_bp = round((q["tnx"][0] - q["tnx"][1]) * 100, 1) if "tnx" in q and q["tnx"][1] else None
+    return {
+        "nq_chg_pct": pct("nq"), "es_chg_pct": pct("es"),
+        "us10y": lvl("tnx"), "us10y_chg_bp": tnx_bp,
+        "dxy": lvl("dxy"), "dxy_chg_pct": pct("dxy"),
+        "vix": lvl("vix"), "usdjpy": lvl("jpy"), "usdjpy_chg_pct": pct("jpy"),
+        "gold_chg_pct": pct("gold"), "oil_chg_pct": pct("oil"),
+    }
+
+
+# ---------- headlines (Google News RSS) ----------
+def news(query, window="1d", n=25):
+    url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+        {"q": "%s when:%s" % (query, window), "hl": "en-US", "gl": "US", "ceid": "US:en"})
+    root = ET.fromstring(get(url))
+    out = []
+    for it in root.iter("item"):
+        title = (it.findtext("title") or "").strip()
+        src = it.find("source")
+        try:
+            ts = parsedate_to_datetime(it.findtext("pubDate")).timestamp()
+        except Exception:
+            ts = None
+        out.append({"title": title, "source": src.text if src is not None else "",
+                    "url": it.findtext("link") or "", "ts": ts})
+    out.sort(key=lambda x: x["ts"] or 0, reverse=True)
+    return out[:n]
+
+
+# word lists score from the point of view of risk assets (+ helps, - hurts)
+WORDS = {
+    "geo": {
+        "-": ["war", "missile", "airstrike", "strikes on", "attack", "invasion", "invade", "sanction",
+              "escalat", "blockade", "tariff", "nuclear", "drone", "hormuz", "red sea", "troops",
+              "retaliat", "embargo", "coup", "martial law", "shutdown"],
+        "+": ["ceasefire", "cease-fire", "truce", "peace", "de-escalat", "deal reached", "agreement",
+              "tariff pause", "tariff relief", "tariffs lifted", "talks progress", "sanctions eased"],
+    },
+    "equity": {
+        "-": ["miss", "plunge", "selloff", "sell-off", "slump", "downgrade", "cuts guidance",
+              "guidance cut", "layoff", "bubble", "tumble", "rout", "sinks", "falls", "drops", "weak demand"],
+        "+": ["beat", "record high", "rally", "surge", "raises guidance", "upgrade", "soar",
+              "jumps", "climbs", "all-time high", "strong demand", "gains"],
+    },
+    "macro": {
+        "-": ["hawkish", "rate hike", "hikes rates", "hot inflation", "inflation rises", "inflation jumps",
+              "yields jump", "yields surge", "higher for longer", "sticky inflation", "intervention",
+              "stagflation", "recession"],
+        "+": ["rate cut", "cuts rates", "dovish", "inflation cools", "cooling inflation", "easing",
+              "soft landing", "liquidity", "yields fall", "disinflation"],
+    },
+    "coin": {
+        "-": ["hack", "exploit", "drain", "delist", "lawsuit", "sec sues", "unlock", "dump", "plunge",
+              "outflow", "insolvent", "depeg", "sell pressure", "investigation"],
+        "+": ["surge", "rally", "partnership", "listing", "lists", "etf", "approval", "integrat",
+              "launch", "mainnet", "upgrade", "inflow", "record", "buyback", "adopt"],
+    },
+}
+QUERIES = {
+    "geo": "geopolitics OR war OR sanctions OR tariffs OR \"oil supply\" OR Middle East",
+    "equity": "Nasdaq OR \"S&P 500\" OR stocks earnings OR Nvidia",
+    "macro": "\"Federal Reserve\" OR inflation OR \"Treasury yields\" OR \"Bank of Japan\" OR ECB",
+}
+FLAGS = {"unlock": ["unlock"], "listing": ["listing", "lists ", "listed"], "hack": ["hack", "exploit", "drain"],
+         "etf": ["etf"], "upgrade": ["mainnet", "upgrade", "fork"], "legal": ["lawsuit", "sec ", "investigation"],
+         "delist": ["delist"]}
+
+
+def tag(title, kind):
+    t = title.lower()
+    s = sum(1 for w in WORDS[kind]["+"] if w in t) - sum(1 for w in WORDS[kind]["-"] if w in t)
+    return max(-1, min(1, s))
+
+
+def scored(kind, warn):
+    try:
+        items = news(QUERIES[kind])
+    except Exception as e:
+        warn.append("%s news: %s" % (kind, e))
+        return {"score": None, "n": 0, "headlines": []}
+    for h in items:
+        h["tag"] = tag(h["title"], kind)
+    hits = [h for h in items if h["tag"]]
+    score = round(sum(h["tag"] for h in hits) / max(len(hits), 1), 2) if hits else 0.0
+    hits.sort(key=lambda h: (-(abs(h["tag"])), -(h["ts"] or 0)))
+    return {"score": score, "n": len(items), "tagged": len(hits), "headlines": (hits or items)[:6]}
+
+
+NAMES = {"BTC": "Bitcoin", "ETH": "Ethereum", "SOL": "Solana", "ZEC": "Zcash", "ENA": "Ethena", "HYPE": "Hyperliquid",
+         "XRP": "XRP", "DOGE": "Dogecoin", "SUI": "Sui", "AVAX": "Avalanche", "LINK": "Chainlink",
+         "ARB": "Arbitrum", "OP": "Optimism", "TIA": "Celestia", "PEPE": "Pepe", "WIF": "dogwifhat",
+         "TAO": "Bittensor", "AAVE": "Aave", "UNI": "Uniswap", "NEAR": "NEAR Protocol", "TON": "Toncoin",
+         "BNB": "BNB", "ADA": "Cardano", "ONDO": "Ondo", "JUP": "Jupiter", "PENDLE": "Pendle"}
+
+
+EQ_FLAGS = {"earnings": ["earnings", "results", "quarter"], "guidance": ["guidance", "outlook", "forecast"],
+            "upgrade": ["upgrade", "price target raised", "raises target"], "downgrade": ["downgrade", "cuts target", "price target cut"],
+            "legal": ["lawsuit", "probe", "investigation", "antitrust", "sec "], "recall": ["recall"],
+            "offering": ["offering", "dilution", "share sale"], "buyback": ["buyback", "repurchase"],
+            "acquisition": ["acquire", "acquisition", "merger", "takeover"], "split": ["stock split"]}
+
+
+def narrative(coin, name, warn):
+    equity = ":" in coin
+    coin = re.sub(r"[^A-Z0-9]", "", coin.split(":")[-1].upper())[:15]
+    if equity:
+        try:
+            title = (sec_tickers().get(coin) or (None, ""))[1]
+        except Exception:
+            title = ""
+        name = (name or re.sub(r"(?i)[,.]?\s+(inc|corp|corporation|co|ltd|plc|holdings|group|company)\.?$", "", title) or coin)[:40]
+        q = '"%s" stock' % coin if name.upper() == coin else '"%s" OR "%s" stock' % (name, coin)
+    else:
+        name = (name or NAMES.get(coin) or coin)[:40]
+        q = '"%s" crypto' % name if name.upper() == coin else '"%s" OR "%s" crypto' % (name, coin)
+    try:
+        d2 = news(q, "2d", 40)
+        d7 = news(q, "7d", 100)
+    except Exception as e:
+        warn.append("narrative news: %s" % e)
+        return {"coin": coin, "strength": None}
+    for h in d2:
+        h["tag"] = tag(h["title"], "equity" if equity else "coin")
+    sent = round(sum(h["tag"] for h in d2) / len(d2), 2) if d2 else 0.0
+    text = " ".join(h["title"].lower() for h in d7)
+    flags = [k for k, ws in (EQ_FLAGS if equity else FLAGS).items() if any(w in text for w in ws)]
+    base = max(len(d7) - len(d2), 0) / 5 * 2  # expected 2d count from the prior 5 days
+    mom = round(len(d2) / base, 2) if base else (None if not d2 else 9.9)
+    if "hack" in flags or "delist" in flags:
+        strength, why = "weak", "hack or delist headlines"
+    elif equity and ("offering" in flags or "recall" in flags) and sent < 0:
+        strength, why = "weak", "dilution or recall headlines"
+    elif not d2:
+        strength, why = "weak", "no coverage in 2 days, narrative absent"
+    elif len(d2) >= 4 and sent > 0.15:
+        strength, why = "strong", "%d headlines in 2d, sentiment %+.2f" % (len(d2), sent)
+    elif sent < -0.2:
+        strength, why = "weak", "negative coverage, sentiment %+.2f" % sent
+    else:
+        strength, why = "neutral", "%d headlines in 2d, sentiment %+.2f" % (len(d2), sent)
+    return {"coin": coin, "name": name, "count_2d": len(d2), "count_7d": len(d7), "momentum": mom,
+            "sentiment": sent, "flags": flags, "strength": strength, "why": why, "headlines": d2[:6]}
+
+
+# ---------- exchange proxy: used when the browser cannot reach an exchange directly ----------
+PROXY_HOSTS = {"fapi.binance.com", "api.binance.com", "api.hyperliquid.xyz", "api.exchange.coinbase.com"}
+
+
+def proxy(method, target, body=None):
+    t = urllib.parse.urlparse(target)
+    if t.scheme != "https" or t.hostname not in PROXY_HOSTS:
+        return 403, json.dumps({"error": "host not allowed"}).encode()
+    def f():
+        hdr = dict(UA)
+        if body is not None:
+            hdr["Content-Type"] = "application/json"
+        req = urllib.request.Request(target, data=body, headers=hdr, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+    key = "px:%s:%s:%s" % (method, target, body.decode() if body else "")
+    return cached(key, 3, f)  # 3s cache keeps several tabs under the exchanges' rate limits
+
+
+class H(BaseHTTPRequestHandler):
+    def _send(self, code, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _raw(self, code, body):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.end_headers()
+
+    def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path != "/proxy":
+            return self._send(404, {"error": "unknown path"})
+        target = (urllib.parse.parse_qs(u.query).get("u") or [""])[0]
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(min(n, 100_000)) if n else b""
+        try:
+            code, data = proxy("POST", target, body)
+        except Exception as e:
+            return self._send(502, {"error": str(e)})
+        return self._raw(code, data)
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        qs = urllib.parse.parse_qs(u.query)
+        warn = []
+        try:
+            if u.path in ("/", "/index.html", "/sparsity-perps.html"):
+                if not PAGE.exists():
+                    return self._send(404, {"error": "put sparsity-perps.html next to sparsity_feed.py"})
+                body = PAGE.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                return self.wfile.write(body)
+            if u.path == "/proxy":
+                try:
+                    code, data = proxy("GET", (qs.get("u") or [""])[0])
+                except Exception as e:
+                    return self._send(502, {"error": str(e)})
+                return self._raw(code, data)
+            if u.path == "/health":
+                return self._send(200, {"ok": True})
+            if u.path == "/macro":
+                r = cached("macro", 45, lambda: macro_readings(warn))
+                heads = {k: cached("news:" + k, 300, lambda k=k: scored(k, warn)) for k in QUERIES}
+                return self._send(200, dict(r, asof=time.time(), news=heads, warnings=warn))
+            if u.path == "/fundamentals":
+                coin = (qs.get("coin") or [""])[0]
+                if not coin:
+                    return self._send(400, {"error": "coin required"})
+                d = cached("fund:" + norm(coin), 600, lambda: fundamentals(coin, warn))
+                return self._send(200, dict(d, warnings=warn))
+            if u.path == "/hl":
+                coin = (qs.get("coin") or [""])[0]
+                return self._send(200, hl_coin(coin))
+            if u.path == "/hl/oi":
+                return self._send(200, {"coin": norm((qs.get("coin") or [""])[0]),
+                                        "points": OIH.get(norm((qs.get("coin") or [""])[0]), [])})
+            if u.path == "/hl/top":
+                return self._send(200, hl_top())
+            if u.path == "/narrative":
+                coin = (qs.get("coin") or [""])[0]
+                name = (qs.get("name") or [""])[0]
+                if not coin:
+                    return self._send(400, {"error": "coin required"})
+                d = cached("narr:" + norm(coin) + name, 600, lambda: narrative(coin, name, warn))
+                return self._send(200, dict(d, warnings=warn))
+            return self._send(404, {"error": "unknown path"})
+        except Exception as e:
+            return self._send(500, {"error": str(e), "warnings": warn})
+
+    def log_message(self, fmt, *a):
+        sys.stderr.write("%s %s\n" % (time.strftime("%H:%M:%S"), fmt % a))
+
+
+if __name__ == "__main__":
+    print("Sparsity feed on http://127.0.0.1:%d  (Ctrl+C to stop)" % PORT)
+    print("Scanning the top %d Hyperliquid wallets by 30d PnL every 5 minutes" % COHORT)
+    threading.Thread(target=scan_loop, daemon=True).start()
+    threading.Thread(target=oi_loop, daemon=True).start()
+    url = "http://127.0.0.1:%d/" % PORT
+    if PAGE.exists():
+        print("Open %s in your browser" % url)
+        if not os.environ.get("SPARSITY_SERVER"):
+            threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    else:
+        print("Put sparsity-perps.html next to this script to serve the page at %s" % url)
+    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
