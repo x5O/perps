@@ -709,7 +709,9 @@ def asset_scan(coin):
     with ThreadPoolExecutor(max_workers=6) as ex:
         positions = dict(zip(cands, ex.map(lambda a: _safe(pos_of, a), cands)))
     # fills are the expensive part: score the 50 most relevant wallets
-    rel = sorted(cands, key=lambda a: -((positions.get(a) or {}).get("notional", 0) + tape.get(a, [0])[0]))[:50]
+    # scoring wallets by realized PnL in this coin costs 20 weight per wallet; off unless asked for
+    n_score = int(os.environ.get("SPARSITY_SCORE_WALLETS", "0"))
+    rel = sorted(cands, key=lambda a: -((positions.get(a) or {}).get("notional", 0) + tape.get(a, [0])[0]))[:n_score]
     with ThreadPoolExecutor(max_workers=4) as ex:
         scores = dict(zip(rel, ex.map(lambda a: _safe(coin_pnl, a, coin), rel)))
     traders = []

@@ -957,9 +957,7 @@ function engineText(e,c,vd){
   ...(e.fund&&e.fund.kind==='equity'?[`Fundamentals: MC ${fu(e.fund.mcap)}, revenue TTM ${fu(e.fund.rev_ttm)}${isNum(e.fund.rev_yoy_pct)?' ('+pct(e.fund.rev_yoy_pct,0)+' YoY)':''}, P/E ${isNum(e.fund.pe)?e.fund.pe.toFixed(1)+'x':'n/a'}, P/S ${isNum(e.fund.ps)?e.fund.ps.toFixed(1)+'x':'n/a'}, FCF yield ${isNum(e.fund.fcf_yield_pct)?nf(e.fund.fcf_yield_pct,1)+'%':'n/a'}`]:[]),
   ...(e.cls==='equity'&&e.ses?[`Session: ${e.ses.label}, perp ${pct(e.prem*100,2)} vs oracle`]:[]),
   ...(e.fund&&e.fund.ratios?[`Fundamentals: MC ${fu(e.fund.mcap)}, FDV ${fu(e.fund.fdv)}, TVL ${fu(e.fund.tvl||e.fund.chain_tvl)}, fees ${e.fund.ratios.fees_annual?fu(e.fund.ratios.fees_annual)+'/yr':'n/a'}, P/S ${isNum(e.fund.ratios.p_rev)?e.fund.ratios.p_rev.toFixed(1)+'x':'n/a'}`]:[]),
-  ...(e.hlc&&e.hlc.asset&&e.hlc.asset.status==='live'&&e.hlc.asset.top_agg&&(e.hlc.asset.top_agg.longs+e.hlc.asset.top_agg.shorts)?[`Best ${e.coin} traders (top ${e.hlc.asset.top_n} by ${e.coin} PnL): ${nf(e.hlc.asset.top_agg.long_pct,0)}% long, ${e.hlc.asset.top_agg.longs}L/${e.hlc.asset.top_agg.shorts}S, S/L ${e.hlc.asset.top_agg.sl_ratio_notional!=null?nf(e.hlc.asset.top_agg.sl_ratio_notional,2):'n/a'}, avg entry L ${fp(e.hlc.asset.top_agg.avg_entry_long)} S ${fp(e.hlc.asset.top_agg.avg_entry_short)}`]:[]),
-  ...(e.hlc&&e.hlc.status==='live'&&(e.hlc.longs+e.hlc.shorts)?[`HL top 150 overall: ${nf(e.hlc.long_pct,0)}% long by notional, ${e.hlc.longs}L/${e.hlc.shorts}S, S/L ${e.hlc.sl_ratio_notional!=null?nf(e.hlc.sl_ratio_notional,2):'n/a'}, avg entry L ${fp(e.hlc.avg_entry_long)} S ${fp(e.hlc.avg_entry_short)}`]:[]),
-  ...(e.topP&&e.topP.length?[`Binance top traders L/S ${e.topP.at(-1).toFixed(2)}, all accounts ${e.lsr?e.lsr.toFixed(2):'n/a'}`]:[]),
+  ...(e.hlc&&e.hlc.largest_agg10&&(e.hlc.largest_agg10.longs+e.hlc.largest_agg10.shorts)?[`Largest positions (top 10): ${nf(e.hlc.largest_agg10.long_pct,0)}% long, ${e.hlc.largest_agg10.longs}L/${e.hlc.largest_agg10.shorts}S, ${fu(e.hlc.largest_agg10.long_notional)} vs ${fu(e.hlc.largest_agg10.short_notional)}, avg entry L ${fp(e.hlc.largest_agg10.avg_entry_long)} S ${fp(e.hlc.largest_agg10.avg_entry_short)}`]:[]),
   '',`Context for a ${e.side}`,...vd.wd.map(w=>`${w.k}: ${w.l.toLowerCase()}, ${w.why}`));
  const nc=nextCatalyst();if(nc)lines.push(`Next catalyst: ${nc.title}, ${new Date(nc.when).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}`);
  if(p){lines.push('','Plan',`Entry: ${fp(p.entry)} (${p.cl.map(x=>x.n).join(' + ')})`,`Stop: ${fp(p.stop)} (0.5 ATR beyond cluster)`,
@@ -1134,7 +1132,7 @@ function renderSideInner(){
  el.innerHTML=head+`<div class="${e.loading?'dim':''}">
   <div class="vd"><div class="pill"><span class="dot ${e.score===3?'ok':e.score===2?'acc':'bad'}"></span>Score ${e.score}/3 · ${H.name} ${e.side}</div>
   <h2>${esc(vd.v)}.</h2>${vd.nx?`<p>${esc(vd.nx)}</p>`:''}</div>
-  ${checks}${plan}${narrative}${fundamentalsSec}${tradersSec}${biggest}${context}
+  ${checks}${plan}${narrative}${fundamentalsSec}${biggest}${context}
   <div class="row" style="margin-top:16px;gap:8px"><button class="btn p s" data-a="run">Refresh</button><button class="btn s" data-a="copy" data-t="eTxt">Copy read</button><button class="btn s" data-a="toPos">Add to positions</button></div>
   <p class="note" id="eMsg" style="margin:8px 0 0"></p>
   <p class="src">${esc(e.sym)} · ${new Date(e.at).toLocaleTimeString()}${e.loading?' · updating':''}</p>
@@ -1167,11 +1165,7 @@ function renderTradeMoreInner(){
    ${e.walls.slice(0,6).map(w=>`<div class="row m" style="justify-content:space-between;border-bottom:1px solid var(--rule);padding:6px 0;font-size:13px"><span style="color:${w.side==='bid'?'var(--acc)':'var(--opp)'}">${w.side} ${fp(w.price)}</span><span>${fu(w.usd)}</span><span class="${w.x>=3?'':'mut'}">x${w.x.toFixed(1)}</span><span class="mut">${esc(w.book)}</span></div>`).join('')||'<p class="note">No walls above noise.</p>'}
    <p class="note">Walls are intentions. Check they persist before trusting one.</p>
   </div></div>
-  ${isEq()?eqTable():''}${(()=>{const T0=FEED.hlTop;if(!T0||!T0.most_long)return '';const inC=x=>isEq()===x.coin.includes(':'),T={...T0,most_long:T0.most_long.filter(inC),most_short:T0.most_short.filter(inC)};const r=(x)=>`<tr data-a="pick" data-v="${esc(x.coin)}" style="cursor:pointer" title="Open ${esc(x.coin)} on the chart"><td class="m">${logo(x.coin)} ${esc(x.coin)}</td><td class="m ${x.net>=0?'ac':'op'}">${fu(x.net)}</td><td class="m">${x.long_pct!=null?nf(x.long_pct,0)+'%':'-'}</td><td class="m">${x.longs}/${x.shorts}</td></tr>`;
-   const tb=(t,arr)=>`<div><div class="lbl" style="margin-bottom:4px">${t}</div><table class="t"><thead><tr><th>Coin</th><th>Net</th><th>Long</th><th>L/S wallets</th></tr></thead><tbody>${arr.slice(0,8).map(r).join('')}</tbody></table></div>`;
-   const lp=T.total_long+T.total_short?T.total_long/(T.total_long+T.total_short)*100:null;
-   return `<div class="card"><div class="ch"><div><h2>${lp!=null?`Top HL traders are ${lp.toFixed(0)}% long across the book.`:'Top HL traders'}</h2><p>Top ${T.cohort} wallets by 30d PnL, ${T.wallets_in_market} in a position. ${fu(T.total_long)} long, ${fu(T.total_short)} short.${T.at?' Scanned '+new Date(T.at*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'.':''}</p></div><span class="pill"><span class="dot ${T.status==='live'?'ok':'wn'}"></span>${esc(T.status)}</span></div>
-    <div class="g2">${tb('Most net long',T.most_long.filter(x=>x.net>0))}${tb('Most net short',T.most_short.filter(x=>x.net<0))}</div><p class="note">Click a coin to open it on the chart.</p></div>`})()}
+  ${isEq()?eqTable():''}
   <div class="g2">
    <div class="card"><div class="ch"><div><h2>Headlines behind the read</h2><p>Blue helps risk, orange hurts it. Scored by keywords, so read the ones that matter.</p></div></div>
     ${N||e.narr?grp(e.coin+' narrative',e.narr&&e.narr.headlines)+grp('Geopolitics',N&&N.geo&&N.geo.headlines)+grp('Equities',N&&N.equity&&N.equity.headlines)+grp('Central banks and rates',N&&N.macro&&N.macro.headlines):'<p class="note">Start the local feed to pull headlines. See the Data tab.</p>'}
@@ -1225,7 +1219,7 @@ function drawPlanInner(){
  const p=e.plan;
  if(S.chart.levels){const used=new Set(p?[...p.cl,...p.T].map(x=>x.p):[]);
   e.levels.filter(l=>!used.has(l.p)&&l.k!=='avwap').sort((a,b)=>Math.abs(a.p-e.px)-Math.abs(b.p-e.px)).slice(0,14).forEach(l=>line(l.p,mut+'99',l.k==='round'?'':l.n,1,1,false))}
- const At=e.hlc&&e.hlc.asset&&e.hlc.asset.top_agg;if(S.chart.levels&&At){if(isNum(At.avg_entry_long))line(At.avg_entry_long,mut+'cc','Top longs avg',2,1,false);if(isNum(At.avg_entry_short))line(At.avg_entry_short,mut+'cc','Top shorts avg',2,1,false)}
+ const At=e.hlc&&e.hlc.largest_agg10;if(S.chart.levels&&At&&(At.longs+At.shorts)){if(isNum(At.avg_entry_long))line(At.avg_entry_long,mut+'cc','Big longs avg',2,1,false);if(isNum(At.avg_entry_short))line(At.avg_entry_short,mut+'cc','Big shorts avg',2,1,false)}
  if(p){line(p.entry,acc,'Entry',0,2);line(p.stop,opp,'Stop',0,2);p.T.forEach((t,i)=>line(t.p,acc,`T${i+1} ${t.rr.toFixed(1)}R`,2,1))}
  // AVWAP from anchor over chart bars
  const from=BARS.findIndex(b=>b.t>=e.anchorT);
