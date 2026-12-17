@@ -1206,9 +1206,9 @@ function initChart(){
 }
 function themeChart(){if(!CH)return;CH.applyOptions(chartTheme());CS.applyOptions(candleTheme());AV.applyOptions({color:cssv('--ink2')});themeInd();drawPlan()}
 /* ---------- indicators: volume, daily VWAP, RSI pane, OI pane, liquidation levels ---------- */
-let EMAS=[],VOL=null,VW=null,PR=null,RS=null,PO=null,OS=null,PC=null,CP=null,CSp=null,OIS=[],OI_KEY='',LQ=[],SYNC=false,SPOTB=[],LCV=null;
+let PVAL=new Map(),EMAS=[],VOL=null,VW=null,PR=null,RS=null,PO=null,OS=null,PC=null,CP=null,CSp=null,OIS=[],OI_KEY='',LQ=[],SYNC=false,SPOTB=[],LCV=null;
 const IND=()=>{const o=Object.assign({},IND_DEF,S.chart.ind||{});if(S.chart.ind&&S.chart.ind.ema===false){o.ema9=o.ema21=o.ema200=false}if(S.chart.levels===false&&!('lvls' in (S.chart.ind||{})))o.lvls=false;return o};
-function paneOpts(){const o=chartTheme();o.layout={...o.layout,attributionLogo:false};o.timeScale={...o.timeScale,visible:false};o.rightPriceScale={...o.rightPriceScale,minimumWidth:72,scaleMargins:{top:0.15,bottom:0.08}};o.handleScroll=false;o.handleScale=false;o.crosshair={mode:0,vertLine:{visible:false,labelVisible:false},horzLine:{color:cssv('--muted'),labelBackgroundColor:cssv('--ink')}};return o}
+function paneOpts(){const o=chartTheme();o.layout={...o.layout,attributionLogo:false};o.timeScale={...o.timeScale,visible:false};o.rightPriceScale={...o.rightPriceScale,minimumWidth:72,scaleMargins:{top:0.15,bottom:0.08}};o.handleScroll=false;o.handleScale=false;o.crosshair={mode:0,vertLine:{visible:true,labelVisible:false,color:cssv('--muted')},horzLine:{color:cssv('--muted'),labelBackgroundColor:cssv('--ink')}};return o}
 function initInd(){
  if(VOL||!CH)return;const LW=window.LightweightCharts;
  CH.applyOptions({rightPriceScale:{minimumWidth:72}});
@@ -1226,8 +1226,10 @@ function initInd(){
  CP=PC.addLineSeries({color:cssv('--ink2'),lineWidth:1,priceLineVisible:false,lastValueVisible:true,priceFormat:{type:'custom',formatter:v=>fu(v)}});
  CSp=PC.addLineSeries({color:cssv('--acc'),lineWidth:1,priceLineVisible:false,lastValueVisible:true,priceFormat:{type:'custom',formatter:v=>fu(v)}});
  // panes follow the main chart's time range
- CH.timeScale().subscribeVisibleTimeRangeChange(r=>{if(r&&!SYNC){SYNC=true;[PR,PO,PC].forEach(c=>{try{c.timeScale().setVisibleRange(r)}catch(e){}});SYNC=false}});
- CH.subscribeCrosshairMove(()=>{});
+ CH.timeScale().subscribeVisibleLogicalRangeChange(r=>{if(r&&!SYNC){SYNC=true;[PR,PO,PC].forEach(c=>{try{c.timeScale().setVisibleLogicalRange(r)}catch(e){}});SYNC=false}});
+ new ResizeObserver(()=>requestAnimationFrame(alignScales)).observe($('#chart'));
+ // one crosshair line through the chart and every pane
+ CH.subscribeCrosshairMove(prm=>{[[PR,RS],[PO,OS],[PC,CP]].forEach(([c,se])=>{try{if(!prm.time){c.clearCrosshairPosition();return}const v=(PVAL.get(se)||new Map()).get(prm.time);if(v==null)c.clearCrosshairPosition();else c.setCrosshairPosition(v,prm.time,se)}catch(e){}})});
 }
 function themeInd(){if(!VOL)return;EMAS.forEach(x=>x.s.applyOptions({color:alpha(cssv(x.c),x.a)}));[PR,PO,PC].forEach(c=>c.applyOptions(paneOpts()));CP.applyOptions({color:cssv('--ink2')});CSp.applyOptions({color:cssv('--acc')});RS.applyOptions({color:cssv('--ink')});OS.applyOptions({lineColor:cssv('--ink2')});VW.applyOptions({color:cssv('--muted')});drawInd()}
 const SECS=[['checks','Checks'],['plan','Plan'],['narrative','Narrative'],['fund','Fundamentals'],['big','Largest positions'],['context','Context']];
@@ -1272,18 +1274,23 @@ function liqLevels(bars,ois){
 }
 const alpha=(hex,a)=>{const m=/^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex.trim());return m?`rgba(${parseInt(m[1],16)},${parseInt(m[2],16)},${parseInt(m[3],16)},${a})`:hex};
 function ema(vals,n){const k=2/(n+1),out=[];let e=null;vals.forEach((v,i)=>{if(i<n-1){out.push(null);return}if(e==null)e=vals.slice(0,n).reduce((a,b)=>a+b,0)/n;else e=v*k+e*(1-k);out.push(e)});return out}
+function alignScales(){if(!CH||!PR)return;const cs=[CH,PR,PO,PC],ws=cs.map(c=>{try{return c.priceScale('right').width()}catch(e){return 0}}),m=Math.ceil(Math.max(72,...ws));
+ if(alignScales.w===m)return;alignScales.w=m;cs.forEach(c=>c.applyOptions({rightPriceScale:{minimumWidth:m}}));
+ const r=CH.timeScale().getVisibleLogicalRange();if(r)[PR,PO,PC].forEach(c=>{try{c.timeScale().setVisibleLogicalRange(r)}catch(e){}})}
 function drawInd(){
  if(!CH||!VOL)return;const I=IND(),bars=BARS;
  EMAS.forEach(x=>{x.s.applyOptions({color:alpha(cssv(x.c),x.a)});if(!I['ema'+x.n]||bars.length<x.n){x.s.setData([]);return}const v=ema(bars.map(b=>b.c),x.n);x.s.setData(bars.map((b,i)=>v[i]==null?{time:b.t/1000}:{time:b.t/1000,value:v[i]}))});
  VOL.setData(I.vol?bars.map(b=>({time:b.t/1000,value:b.v,color:b.c>=b.o?'rgba(128,126,118,.28)':'rgba(128,126,118,.55)'})):[]);
  VW.setData(I.vwap&&S.chart.iv!=='1d'?sessionVwap(bars):[]);
  if(I.rsi){const r=rsiSeries(bars.map(b=>b.c));RS.setData(bars.map((b,i)=>r[i]==null?{time:b.t/1000}:{time:b.t/1000,value:r[i]}))}else RS.setData([]);
- if(I.oi){const t0=bars.length?bars[0].t:0;OS.setData(OIS.filter(o=>o.t>=t0).map(o=>({time:Math.floor(o.t/1000),value:o.v})))}else OS.setData([]);
+ if(I.oi){const span=IVMS[S.chart.iv];let k=0;OS.setData(bars.map(b=>{while(k<OIS.length-1&&OIS[k+1].t<=b.t+span)k++;const o=OIS[k];return o&&o.t<=b.t+span&&o.t>=b.t-span*2?{time:b.t/1000,value:o.v}:{time:b.t/1000}}))}else OS.setData([]);
  if(I.cvd){const t0=bars.length?bars[0].t:0;let a=0;CP.setData(bars.map(b=>{a+=b.d||0;return{time:b.t/1000,value:a}}));
-  if(!isEq()&&SPOTB.length){let c=0;CSp.setData(SPOTB.filter(b=>b.t>=t0).map(b=>{c+=b.d||0;return{time:b.t/1000,value:c}}))}else CSp.setData([]);
+  if(!isEq()&&SPOTB.length){const sm=new Map(SPOTB.map(b=>[b.t,b]));let c=0,on=false;CSp.setData(bars.map(b=>{const x=sm.get(b.t);if(x){c+=x.d||0;on=true}return on?{time:b.t/1000,value:c}:{time:b.t/1000}}))}else CSp.setData(bars.map(b=>({time:b.t/1000})));
   $('#cvdLbl').innerHTML=isEq()?'Est. delta · Hyperliquid perp, from candles':SPOTB.length?'CVD · <span style="color:var(--acc)">spot</span> · <span style="color:var(--ink2)">perp</span>':'CVD · perp, no spot pair'}
  else{CP.setData([]);CSp.setData([])}
- const r=CH.timeScale().getVisibleRange();if(r)[PR,PO,PC].forEach(c=>{try{c.timeScale().setVisibleRange(r)}catch(e){}});
+ const r=CH.timeScale().getVisibleLogicalRange();if(r)[PR,PO,PC].forEach(c=>{try{c.timeScale().setVisibleLogicalRange(r)}catch(e){}});
+ try{[RS,OS,CP].forEach(se=>PVAL.set(se,new Map(se.data().filter(d=>d.value!=null).map(d=>[d.time,d.value]))))}catch(e){}
+ requestAnimationFrame(alignScales);
 }
 async function getBars(iv,n){
  if(isEq())return hlCandles(S.chart.eq,iv,n);
@@ -1455,7 +1462,7 @@ function onField(e){const t=e.target;if(!t.dataset||!t.dataset.b)return;let v=t.
  if(b.startsWith('catalysts.')){if(t.dataset.re&&e.type==='change'){renderCats();renderSide()}return}
  if(/^positions\.\d+\.tk$/.test(b)&&e.type==='change'){renderPositions();renderChartBar()}
  refresh();if(e.type==='change')renderSide()}
-document.addEventListener('change',e=>{const lk=e.target.dataset&&e.target.dataset.lay;if(lk){S.ui=S.ui||{};S.ui.hide={...(S.ui.hide||{}),[lk]:!e.target.checked};save();renderLayTog();renderSide();renderTradeMore();return}const k=e.target.dataset&&e.target.dataset.ind;if(!k)return;S.chart.ind={...IND(),[k]:e.target.checked};delete S.chart.ind.ema;save();renderIndTog();drawInd();drawPlan();if(k==='oi'&&e.target.checked)loadOI(true).then(drawInd)});
+document.addEventListener('change',e=>{const lk=e.target.dataset&&e.target.dataset.lay;if(lk){S.ui=S.ui||{};S.ui.hide={...(S.ui.hide||{}),[lk]:!e.target.checked};save();renderLayTog();renderSide();renderTradeMore();return}const k=e.target.dataset&&e.target.dataset.ind;if(!k)return;S.chart.ind={...IND(),[k]:e.target.checked};delete S.chart.ind.ema;save();renderIndTog();alignScales.w=0;drawInd();drawPlan();if(k==='oi'&&e.target.checked)loadOI(true).then(drawInd)});
 document.addEventListener('input',e=>{if(e.target.type==='checkbox'||e.target.tagName==='SELECT')return;onField(e)});
 document.addEventListener('change',e=>{if(e.target.id==='presetSel'){const r=REG.find(x=>x.id===e.target.value);if(r){TAPE.forEach(t=>S.tape[t.k]=r.exp[t.k][0]);S.sim=null;save();renderTape();refresh();renderSide()}e.target.value='';return}
  if(e.target.id==='ioFile'){const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{importObj(JSON.parse(t));flash('#ioMsg','Imported '+f.name)}catch(er){flash('#ioMsg','Import failed: '+er.message)}});e.target.value='';return}
