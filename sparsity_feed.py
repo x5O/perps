@@ -16,6 +16,8 @@ Endpoints
   GET /hl/oi?coin=xyz:TSLA         open interest history the feed recorded (HL has no OI history API)
   Equities: pass HIP-3 names like xyz:TSLA. Fundamentals then come from SEC filings,
   narrative from stock headlines. Set SPARSITY_SEC_UA="Your Name you@mail.com" (SEC asks for it).
+  POST /narrative/llm              LLM research of the current narrative (Grok with X search, OpenRouter
+                                   with web search, or Claude), cached 30 min per coin, side and horizon
   GET /logo?kind=equity&tk=TSLA    token or company logo, fetched once and cached on disk
   GET|POST /proxy?u=<url>          relays Binance, Hyperliquid and Coinbase calls when the browser
                                    cannot reach them directly (ad blockers, VPNs, CORS)
@@ -1032,6 +1034,149 @@ def sniff(b):
     return None
 
 
+# ---------- LLM narrative: real research instead of headline counting ----------
+# Uses Grok (xAI, searches X and the web) if XAI_API_KEY is set, else any OpenRouter model with
+# OpenRouter's web search (default DeepSeek) if OPENROUTER_API_KEY is set, else Claude (Anthropic API,
+# web search) if ANTHROPIC_API_KEY is set. Keys live in /etc/sparsity/env on the server, never in the page.
+LLMJOBS = {}
+LLM_TTL = int(os.environ.get("SPARSITY_LLM_TTL", "1800"))  # one research run per coin/side/horizon per 30 min
+
+
+def llm_provider():
+    pref = os.environ.get("SPARSITY_LLM", "auto").lower()
+    if pref in ("auto", "xai", "grok") and os.environ.get("XAI_API_KEY"):
+        return "xai"
+    if pref in ("auto", "openrouter", "deepseek") and os.environ.get("OPENROUTER_API_KEY"):
+        return "openrouter"
+    if pref in ("auto", "anthropic", "claude") and os.environ.get("ANTHROPIC_API_KEY"):
+        return "anthropic"
+    return None
+
+
+NARR_SCHEMA = """Return ONLY one JSON object, no prose around it:
+{
+ "strength": "strong" | "neutral" | "weak",
+ "conclusion": "3 to 4 sentences for the trader. What the market is actually trading on this asset right now, whether that is already priced in given the data below, how it bears on a %(side)s on a %(horizon)s horizon, and what would flip the view. Direct, specific, no hype, no hedging filler.",
+ "narrative": "the live narrative in one sentence, or null if there is none",
+ "catalysts": [{"what": "...", "date": "YYYY-MM-DD or null"}],
+ "supply": "unlock, VC, insider selling or share dilution pressure in one sentence, or null",
+ "sentiment": "who is talking about it (types of accounts, notable names) and whether they lean bull or bear, one sentence",
+ "regional": "regional or timezone dynamics in one sentence, or null",
+ "red_flags": ["short items, empty list if none"],
+ "regime_change": true or false,
+ "sources": [{"title": "...", "url": "https://..."}]
+}
+strong = a live story with fresh attention that the market is still acting on. weak = no story, a fading one, or a damaging one.
+regime_change = true only for existential stories (a break, ban, split, hack of the core protocol, a trusted figure turning).
+Give at most 5 sources, the posts or articles that matter most. Never invent a source, a date or a quote."""
+
+
+def llm_prompt(q):
+    kind = "stock (traded as a Hyperliquid equity perp)" if q.get("kind") == "equity" else "crypto asset"
+    d = q.get("data") or {}
+    lines = ["%s: %s" % (k, v) for k, v in d.items() if v not in (None, "")]
+    return ("Research the current narrative for %s, a %s, as of today (%s UTC). Search X posts and news from the last "
+            "7 days. Separate real catalysts from recycled SEO articles and ignore price-prediction spam.\n\n"
+            "Market data the trader sees right now:\n%s\n\n%s") % (
+        q.get("name") or q["coin"], kind, time.strftime("%Y-%m-%d %H:%M", time.gmtime()), "\n".join(lines) or "n/a",
+        NARR_SCHEMA % {"side": q.get("side", "long"), "horizon": q.get("horizon", "swing")})
+
+
+def http_json(url, body, headers, timeout=150):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                 headers=dict({"Content-Type": "application/json"}, **headers), method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError("HTTP %d: %s" % (e.code, e.read()[:300].decode("utf-8", "replace")))
+
+
+def ask_anthropic(prompt):
+    body = {"model": os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5"), "max_tokens": 2000,
+            "tools": [{"type": os.environ.get("ANTHROPIC_SEARCH_TOOL", "web_search_20250305"),
+                       "name": "web_search", "max_uses": 6}],
+            "messages": [{"role": "user", "content": prompt}]}
+    r = http_json("https://api.anthropic.com/v1/messages", body,
+                  {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"})
+    return "".join(b.get("text", "") for b in r.get("content", []) if b.get("type") == "text")
+
+
+def ask_xai(prompt):
+    body = {"model": os.environ.get("XAI_MODEL", "grok-4-fast"),
+            "input": [{"role": "user", "content": prompt}],
+            "tools": [{"type": "x_search"}, {"type": "web_search"}]}
+    r = http_json("https://api.x.ai/v1/responses", body, {"Authorization": "Bearer " + os.environ["XAI_API_KEY"]})
+    out = []
+    for item in r.get("output", []) or []:
+        for c in item.get("content", []) or []:
+            if isinstance(c, dict) and c.get("text"):
+                out.append(c["text"])
+    return "".join(out) or r.get("output_text", "")
+
+
+def ask_openrouter(prompt):
+    body = {"model": os.environ.get("OPENROUTER_MODEL", "deepseek/deepseek-chat"),
+            "plugins": [{"id": "web", "max_results": int(os.environ.get("OPENROUTER_WEB_RESULTS", "8"))}],
+            "messages": [{"role": "user", "content": prompt}], "max_tokens": 2000}
+    r = http_json("https://openrouter.ai/api/v1/chat/completions", body,
+                  {"Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"],
+                   "HTTP-Referer": "https://sparsitydata.com", "X-Title": "Sparsity Perps"})
+    msg = (r.get("choices") or [{}])[0].get("message") or {}
+    text = msg.get("content") or ""
+    cites = [{"title": (a.get("url_citation") or {}).get("title") or "source",
+              "url": (a.get("url_citation") or {}).get("url")} for a in msg.get("annotations") or []
+             if a.get("type") == "url_citation"]
+    return text, cites
+
+
+def parse_json(text):
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        raise RuntimeError("model returned no JSON")
+    d = json.loads(m.group(0))
+    if d.get("strength") not in ("strong", "neutral", "weak"):
+        d["strength"] = "neutral"
+    d["sources"] = [x for x in (d.get("sources") or []) if isinstance(x, dict) and
+                    str(x.get("url", "")).startswith("http")][:5]
+    return d
+
+
+def llm_job(key, q, prov):
+    try:
+        cites = []
+        if prov == "xai":
+            text = ask_xai(llm_prompt(q))
+        elif prov == "openrouter":
+            text, cites = ask_openrouter(llm_prompt(q))
+        else:
+            text = ask_anthropic(llm_prompt(q))
+        res = parse_json(text)
+        if not res["sources"] and cites:  # fall back to the search plugin's own citations
+            res["sources"] = [c for c in cites if str(c.get("url", "")).startswith("http")][:5]
+        LLMJOBS[key] = {"status": "done", "at": time.time(), "provider": prov, "result": res,
+                        "model": os.environ.get({"xai": "XAI_MODEL", "openrouter": "OPENROUTER_MODEL"}.get(prov, "ANTHROPIC_MODEL"))}
+    except Exception as e:
+        LLMJOBS[key] = {"status": "error", "at": time.time(), "provider": prov, "error": str(e)[:300]}
+
+
+def llm_narrative(q):
+    prov = llm_provider()
+    if not prov:
+        return {"status": "off", "reason": "Add OPENROUTER_API_KEY, XAI_API_KEY or ANTHROPIC_API_KEY to /etc/sparsity/env"}
+    q["coin"] = norm(re.sub(r"[^A-Za-z0-9:]", "", q.get("coin", "")))[:20]
+    if not q["coin"]:
+        return {"status": "error", "error": "coin required"}
+    key = "%s|%s|%s" % (q["coin"], q.get("side", "long"), q.get("horizon", "swing"))
+    job = LLMJOBS.get(key)
+    fresh = job and (job["status"] == "running" or time.time() - job["at"] < (LLM_TTL if job["status"] == "done" else 120))
+    if not fresh or q.get("force"):
+        if not (job and job["status"] == "running"):
+            LLMJOBS[key] = job = {"status": "running", "at": time.time(), "provider": prov}
+            threading.Thread(target=llm_job, args=(key, q, prov), daemon=True).start()
+    return dict(job, key=key)
+
+
 # ---------- exchange proxy: used when the browser cannot reach an exchange directly ----------
 PROXY_HOSTS = {"fapi.binance.com", "api.binance.com", "api.hyperliquid.xyz", "api.exchange.coinbase.com"}
 
@@ -1084,6 +1229,13 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
+        if u.path == "/narrative/llm":
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                q = json.loads(self.rfile.read(min(n, 20_000)) or b"{}")
+            except ValueError:
+                return self._send(400, {"error": "bad json"})
+            return self._send(200, llm_narrative(q))
         if u.path != "/proxy":
             return self._send(404, {"error": "unknown path"})
         target = (urllib.parse.parse_qs(u.query).get("u") or [""])[0]

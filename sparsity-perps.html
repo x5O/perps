@@ -808,7 +808,7 @@ async function runEngine(){
   if(run!==RUNSEQ)return;
   E={id:coin,cls:'crypto',coin,sym,side,hz,px,f8,hl,rsi1,rsi4,div,A,chg24,chg7,chgB,cv,spot:!!s1,oiPct,oiChg,oiNow,oiReg,lsr,avwap,anchorT,levels:lv,books,walls,share,pos,str,flw,score,sf,plan,cbp,narr:narr&&narr.strength!==undefined?narr:null,lsHist:ls&&ls.length?ls.map(x=>+x.longShortRatio):null,topP:topP&&topP.length?topP.map(x=>+x.longShortRatio):null,topA:topA&&topA.length?topA.map(x=>+x.longShortRatio):null,fund:fund&&!fund.error?fund:null,hlc:hlc&&!hlc.error?hlc:null,W,at:Date.now()};
  }catch(e){if(run!==RUNSEQ)return;E={id:coin,coin,side,hz,err:e.message,W}}
- ENG_BUSY=false;renderSide();renderTradeMore();drawPlan();
+ ENG_BUSY=false;renderSide();renderTradeMore();drawPlan();runLLM(E);
 }
 
 /* ---------- equity engine: Hyperliquid HIP-3 ---------- */
@@ -884,18 +884,40 @@ async function runEngineEq(){
   E={id,cls:'equity',coin:tk,sym:id,side,hz,px,f8,hl:null,rsi1,rsi4,div,A,chg24,chg7,chgB,cv,spot:false,est:true,rt,prem,oracle,ses,oiPct,oiChg,oiNow,oiReg,lsr:null,avwap,anchorT,levels:lv,books,walls,share,pos,str,flw,score,sf,plan,cbp:null,
    narr:narr&&narr.strength!==undefined?narr:null,lsHist:null,topP:null,topA:null,fund:fund&&!fund.error?fund:null,hlc:hlc&&!hlc.error?hlc:null,W,at:Date.now()};
  }catch(e){if(run!==RUNSEQ)return;E={id,coin:tk,side,hz,err:e.message,W}}
- ENG_BUSY=false;renderSide();renderTradeMore();drawPlan();
+ ENG_BUSY=false;renderSide();renderTradeMore();drawPlan();runLLM(E);
 }
 function eqTable(){if(!HIP.length)return '';const rows=HIP.slice(0,40);
  return `<div class="card"><div class="ch"><div><h2>${HIP.length} HIP-3 markets on Hyperliquid. ${esc(HIP[0].tk)} leads on volume.</h2><p>Equities, indices and other builder-deployed perps. Click one to open it. ${esc(usSession().label)}.</p></div></div>
  <div class="scroll"><table class="t"><thead><tr><th>Market</th><th>Price</th><th>24h</th><th>Funding 8h</th><th>Premium</th><th>OI</th><th>Volume 24h</th></tr></thead><tbody>${rows.map(x=>`<tr data-a="pick" data-v="${esc(x.id)}" style="cursor:pointer;${x.id===S.chart.eq?'background:var(--track)':''}"><td class="m">${logo(x.id)} ${esc(x.tk)} <span class="mut">${esc(x.dex)}</span></td><td class="m">${fp(x.mark)}</td><td class="m ${sign(x.chg)}">${pct(x.chg,2)}</td><td class="m">${isNum(x.f8)?(x.f8*100).toFixed(4)+'%':'-'}</td><td class="m ${Math.abs(x.prem)>0.003?(x.prem>0?'dn':'up'):''}">${isNum(x.prem)?pct(x.prem*100,2):'-'}</td><td class="m">${fu(x.oi)}</td><td class="m">${fu(x.vol)}</td></tr>`).join('')}</tbody></table></div>
  <p class="src">Source: Hyperliquid info API, metaAndAssetCtxs per HIP-3 dex · updates every minute</p></div>`}
 
+/* ---------- LLM narrative research (runs on the server, key stays there) ---------- */
+const LLMS={};
+const llmKey=e=>e.id+'|'+e.side+'|'+e.hz;
+const llmFor=e=>e&&LLMS[llmKey(e)];
+function llmData(e){const vd0={...e};const f=e.fund||{},R=f.ratios||{},A=e.hlc&&e.hlc.asset&&e.hlc.asset.top_agg;
+ return{price:fp(e.px),change_24h:pct(e.chg24*100),change_7d:pct(e.chg7*100),funding_8h:(e.f8*100).toFixed(4)+'%',
+  open_interest_percentile:e.oiPct!=null?(e.oiPct*100).toFixed(0):null,oi_regime:e.oiReg,
+  vs_avwap:pct((e.px/e.avwap-1)*100,1),flow_24h:fu(e.spot?e.cv.sB:e.cv.pB),engine_score:e.score+'/3',
+  market_cap:fu(f.mcap),fdv:f.fdv?fu(f.fdv):null,price_to_sales:isNum(R.p_rev)?R.p_rev.toFixed(1)+'x':isNum(f.ps)?f.ps.toFixed(1)+'x':null,
+  pe:isNum(f.pe)?f.pe.toFixed(1)+'x':null,best_traders_on_asset:A&&(A.longs+A.shorts)?`${nf(A.long_pct,0)}% long`:null,
+  premium_vs_oracle:e.cls==='equity'?pct(e.prem*100,2):null,session:e.cls==='equity'&&e.ses?e.ses.label:null,
+  macro_regime:(ctx().reg||{}).name||'mixed',trader_notes:[S.engine.catalyst,S.engine.sentiment,S.engine.unlocks].filter(Boolean).join('; ')||null}}
+async function runLLM(e,force){
+ if(!e||e.err||e.score===undefined||!S.feed.url)return;const k=llmKey(e),st=LLMS[k]||(LLMS[k]={});
+ if(st.polling)return;if(!force&&st.status==='done'&&Date.now()-st.seen<600000)return;
+ st.polling=true;if(force){st.status='running';delete st.result}renderSide();
+ const q={coin:e.id,name:e.cls==='equity'?(e.fund&&e.fund.name)||e.coin:NAMES[e.coin]||e.coin,kind:e.cls||'crypto',side:e.side,horizon:e.hz,data:llmData(e),force:!!force};
+ for(let i=0;i<48;i++){let r;try{r=await j(S.feed.url.replace(/\/$/,'')+'/narrative/llm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(q)})}catch(err){r={status:'error',error:err.message}}
+  Object.assign(st,r);st.seen=Date.now();if(E&&llmKey(E)===k){renderSide();renderTradeMore()}
+  if(r.status!=='running')break;q.force=false;await new Promise(z=>setTimeout(z,5000))}
+ st.polling=false;
+}
 /* ---------- narrative + verdict ---------- */
 function narrState(e){
- const mode=S.engine.narrMode;let st=mode==='auto'?(e.narr?e.narr.strength:null):mode;
+ const mode=S.engine.narrMode,L=llmFor(e),Lr=L&&L.status==='done'&&L.result;let st=mode==='auto'?(Lr?Lr.strength:e.narr?e.narr.strength:null):mode;
  const long=e.side==='long';
- const why=mode!=='auto'?'Your call':e.narr?e.narr.why+(e.narr.flags&&e.narr.flags.length?'. Flags: '+e.narr.flags.join(', '):''):'Feed off. Start it or set the call by hand';
+ const why=mode!=='auto'?'Your call':Lr?'LLM research: '+(Lr.narrative||Lr.strength):e.narr?e.narr.why+(e.narr.flags&&e.narr.flags.length?'. Flags: '+e.narr.flags.join(', '):''):'Feed off. Start it or set the call by hand';
  let res;if(st==null)res='unknown';else if(long)res=st==='strong'?'pass':st==='weak'?'fail':'neutral';else res=st==='weak'||(e.narr&&mode==='auto'&&e.narr.sentiment<-0.2)?'pass':st==='strong'?'fail':'neutral';
  return{st,res,why};
 }
@@ -929,7 +951,7 @@ function engineText(e,c,vd){
   `Positioning: ${pf(e.pos)}, funding ${(e.f8*100).toFixed(4)}%/8h${e.cls==='equity'?`, premium ${pct(e.prem*100,2)} vs oracle`:''}${e.hl?`, HL ${(e.hl.f8*100).toFixed(4)}%`:''}, OI ${H.oiCL} ${pct(e.oiChg!=null?e.oiChg*100:null,1)}, OI pct ${e.oiPct!=null?(e.oiPct*100).toFixed(0):'-'}, ${e.oiReg}`,
   `Structure: ${pf(e.str)}, ${e.px>=e.avwap?'above':'below'} ${H.avL} AVWAP ${fp(e.avwap)} (${pct((e.px/e.avwap-1)*100,1)})`,
   (e.cls==='equity'?`Flow: ${pf(e.flw)}, est. delta ${H.cvL[1]} ${fu(e.cv.pB)} from candles${e.rt?`, last ${e.rt.n} trades ${fu(e.rt.net)} net`:''} (no taker data on HL candles, weaker)`:`Flow: ${pf(e.flw)}, spot CVD ${H.cvL[1]} ${e.spot?fu(e.cv.sB):'n/a'}, perp CVD ${H.cvL[1]} ${fu(e.cv.pB)}${e.spot?'':' (perp only, weaker)'}`),
-  `Narrative: ${vd.ns.res}. ${narrPlain(e,vd)}`,
+  `Narrative: ${vd.ns.res}. ${(()=>{const L=llmFor(e);return L&&L.status==='done'&&L.result?L.result.conclusion||'':narrPlain(e,vd)})()}`,
   `Book: bid share ±${b1*100}% ${e.share[b1].v!=null?(e.share[b1].v*100).toFixed(0)+'%':'-'}${e.share[b1].full?'':' (rough)'}, walls ${wb}`,
   `RSI ${H.rsiL[0]} ${e.rsi1?.toFixed(0)}, ${H.rsiL[1]} ${e.rsi4?.toFixed(0)}${e.div?', '+e.div.toLowerCase()+' divergence':''}`,
   ...(e.fund&&e.fund.kind==='equity'?[`Fundamentals: MC ${fu(e.fund.mcap)}, revenue TTM ${fu(e.fund.rev_ttm)}${isNum(e.fund.rev_yoy_pct)?' ('+pct(e.fund.rev_yoy_pct,0)+' YoY)':''}, P/E ${isNum(e.fund.pe)?e.fund.pe.toFixed(1)+'x':'n/a'}, P/S ${isNum(e.fund.ps)?e.fund.ps.toFixed(1)+'x':'n/a'}, FCF yield ${isNum(e.fund.fcf_yield_pct)?nf(e.fund.fcf_yield_pct,1)+'%':'n/a'}`]:[]),
@@ -1014,10 +1036,32 @@ function renderSideInner(){
  const sentTxt=S.engine.sentiment||(N?`Headline tone ${N.sentiment>0?'+':''}${nf(N.sentiment,2)}`:'');
  const reg=S.engine.regional||(e.cls==='equity'?`${e.ses.label}. Perp ${pct(e.prem*100,2)} vs oracle ${fp(e.oracle)}${e.ses.open?'':', so off-hours moves are HL traders alone'}`:'')||(e.cbp!=null?`Coinbase premium ${pct(e.cbp,3)}${Math.abs(e.cbp)<0.03?', US and offshore in line':e.cbp>0?', US paying up':', US selling into offshore'}`:'')+(e.hl?`. HL funding ${(e.hl.f8*100).toFixed(4)}% vs Binance ${(e.f8*100).toFixed(4)}%`:'');
  const nt=(v)=>v?esc(v):'<span class="mut">Not checked</span>';
- const narrative=sec('narrative','Narrative',`<span class="${st[1]}">${strengthTxt}</span>${N&&isNum(N.count_2d)?`<b>${N.count_2d} in 2d</b>`:''}`,
-  `<p class="nsum">${narrText(e,N,ns,matrix,risk,up,unl,long)}</p>`
-  +(N&&N.headlines&&N.headlines.length?N.headlines.slice(0,3).map(h=>`<div class="hl"><span class="dot ${h.tag>0?'acc':h.tag<0?'opp':''}"></span><a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a></div>`).join(''):'')
-  +`<div class="seg-wrap" style="margin-top:10px">${seg([['auto','Auto'],['strong','Strong'],['neutral','Neutral'],['weak','Weak']],mode,'enarr')}</div>`);
+ const LL=llmFor(e),LR=LL&&LL.status==='done'&&LL.result;
+ const ago=t=>{const m=Math.round((Date.now()/1000-t)/60);return m<1?'just now':m<60?m+'m ago':Math.round(m/60)+'h ago'};
+ const provName={xai:'Grok with X search',openrouter:'OpenRouter with web search',anthropic:'Claude with web search'};
+ let nbody='';
+ if(LR){
+  nbody+=`<p class="nsum">${esc(LR.conclusion||'')}</p>`
+   +(LR.narrative?rowv('Narrative','',esc(LR.narrative)):'')
+   +(LR.catalysts&&LR.catalysts.length?rowv('Catalysts','',LR.catalysts.slice(0,4).map(c=>esc((c.date?c.date+' · ':'')+(c.what||''))).join('<br>')):'')
+   +(LR.supply?rowv(e.cls==='equity'?'Dilution':'Supply','',esc(LR.supply)):'')
+   +(LR.sentiment?rowv('Sentiment','',esc(LR.sentiment)):'')
+   +(LR.regional?rowv('Regional','',esc(LR.regional)):'')
+   +(LR.red_flags&&LR.red_flags.length?rowv('Red flags','<span class="dn">Yes</span>',esc(LR.red_flags.join(', '))):'')
+   +(LR.regime_change?rowv('Regime change','<span class="ac">Yes</span>',S.engine.regimeChange?'Targets already extend to 90d extremes.':'Consider the regime change switch under the chart for swing targets.'):'')
+   +(LR.sources&&LR.sources.length?`<div class="rk" style="margin-top:10px">Sources</div>`+LR.sources.map(x=>`<div class="hl"><span class="dot"></span><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title||x.url)}</a></div>`).join(''):'')
+   +`<p class="src" style="display:flex;justify-content:space-between;gap:8px;align-items:center">${esc(provName[LL.provider]||LL.provider)}${LL.model?' · '+esc(LL.model):''} · ${ago(LL.at)}<button class="btn s" data-a="llmref">Refresh</button></p>`;
+ }else{
+  if(LL&&LL.status==='running')nbody+=`<p class="nsum"><span class="dot acc" style="margin-right:8px"></span>Researching ${esc(e.coin)} with ${esc(provName[LL.provider]||'the LLM')}. This takes up to a minute.</p>`;
+  else if(LL&&LL.status==='error')nbody+=`<div class="banner" style="margin-bottom:8px"><span class="dot"></span>LLM research failed: ${esc(LL.error||'')}</div>`;
+  else if(LL&&LL.status==='off')nbody+=`<p class="note">For a real conclusion, add an LLM key on the server (OpenRouter, xAI or Anthropic). Until then this is a headline count.</p>`;
+  nbody+=`<p class="nsum">${narrText(e,N,ns,matrix,risk,up,unl,long)}</p>`
+   +(N&&N.headlines&&N.headlines.length?N.headlines.slice(0,3).map(h=>`<div class="hl"><span class="dot ${h.tag>0?'acc':h.tag<0?'opp':''}"></span><a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a></div>`).join(''):'');
+  if(LL&&LL.status==='error')nbody+=`<button class="btn s" data-a="llmref" style="margin-top:8px">Try again</button>`;
+ }
+ nbody+=`<div class="seg-wrap" style="margin-top:10px">${seg([['auto','Auto'],['strong','Strong'],['neutral','Neutral'],['weak','Weak']],mode,'enarr')}</div>`;
+ const narrSum=LR?`<span class="${st[1]}">${strengthTxt}</span><b>LLM</b>`:LL&&LL.status==='running'?`<span class="${st[1]}">${strengthTxt}</span><span class="mut">researching</span>`:`<span class="${st[1]}">${strengthTxt}</span>${N&&isNum(N.count_2d)?`<b>${N.count_2d} in 2d</b>`:''}`;
+ const narrative=sec('narrative','Narrative',narrSum,nbody);
  // fundamentals
  const F=e.fund,R=F&&F.ratios||{},xf=v=>isNum(v)?(v>=100?v.toFixed(0):v.toFixed(1))+'x':'-';
  const fsum=F?`<b>MC ${fu(F.mcap)}</b>${isNum(R.p_rev)?`<span>P/S ${xf(R.p_rev)}</span>`:isNum(R.fdv_mcap)?`<span>FDV ${xf(R.fdv_mcap)}</span>`:''}`:'<span class="mut">Feed off</span>';
@@ -1286,6 +1330,7 @@ function act(a,d,el){
  case 'chipscroll':{const c=$('#chips');c.scrollBy({left:(+d.v)*Math.max(200,c.clientWidth*0.8)});break}
  case 'cls':if(S.chart.cls!==d.v){S.chart.cls=d.v;save();E=null;if(d.v==='equity'&&!S.chart.eq){loadHip3().then(h=>{if(h.length&&!S.chart.eq){S.chart.eq=h[0].id;save()}renderChartBar();renderSide();loadChart();runEngine()}).catch(()=>{renderChartBar();loadChart()});renderChartBar();renderSide();renderTradeMore();break}renderChartBar();renderSide();renderTradeMore();loadChart();runEngine()}break;
  case 'run':runEngine();break;
+ case 'llmref':if(E)runLLM(E,true);break;
  case 'tradeSel':{const x=S.watch.crypto.find(w=>w[0]===S.sel);if(x){setTab('trade');openCoin(x[2])}break}
  case 'copy':{const t=$('#'+d.t);if(t)copyText(t.value??t.textContent,d.t==='io'?'#ioMsg':'#eMsg');break}
  case 'toPos':if(E&&E.plan){const p=E.plan,vd=verdict(E,ctx()),sz=sizing(E,vd.mult);S.positions.push({id:uid(),tk:E.cls==='equity'?E.id:E.coin,role:E.cls==='equity'?(E.fund&&E.fund.kind==='index'?'Index':'Equity'):E.coin==='BTC'?'Major':E.coin==='ETH'?'High-Beta Major':'Altcoin',dir:E.side==='short'?'Short':'Long',conv:E.score+'/3',size:sz.sf>=1?'Full':sz.sf>=0.5?'Half':sz.sf>0?'Quarter':'Flat',trigger:fp(p.entry),triggerNote:p.cl.map(x=>x.n).join(' + '),stop:fp(p.stop),struct:E.str?'above':'below',caveat:S.engine.thesis||'',flow:`${E.spot?'Spot':'Perp'} CVD ${hzOf(E.hz).cvL[1]} ${fu(E.spot?E.cv.sB:E.cv.pB)} at add (${hzOf(E.hz).name.toLowerCase()})`});save();renderPositions();refresh();flash('#eMsg','Added to positions.')}break;

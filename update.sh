@@ -8,6 +8,18 @@ flock -n 9 || exit 0
 APP=/opt/sparsity
 SRCDIR=$APP/src
 cd "$SRCDIR"
+# API keys (LLM narrative) live in /etc/sparsity/env, loaded by the service
+U=/etc/systemd/system/sparsity.service
+if [ ! -f /etc/sparsity/env ]; then
+  printf '%s\n' "# One per line, for example:" "# OPENROUTER_API_KEY=sk-or-..." "# OPENROUTER_MODEL=deepseek/deepseek-chat" > /etc/sparsity/env
+  chmod 600 /etc/sparsity/env
+fi
+if [ -f "$U" ] && ! grep -q '^EnvironmentFile=' "$U"; then
+  sed -i 's#^\[Service\]#[Service]\nEnvironmentFile=-/etc/sparsity/env#' "$U"
+  systemctl daemon-reload
+  systemctl restart sparsity
+  echo "Service now reads API keys from /etc/sparsity/env"
+fi
 # keep the timer at 30 seconds (older installs used 5 minutes)
 T=/etc/systemd/system/sparsity-update.timer
 if [ -f "$T" ] && ! grep -q '^OnUnitActiveSec=30s' "$T"; then

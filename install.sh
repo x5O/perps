@@ -85,6 +85,11 @@ UNIT
   AUTOUPDATE=1
 fi
 
+if [ ! -f "$ETC/env" ]; then
+  printf '%s\n' "# API keys for the LLM narrative, one per line, for example:" "# OPENROUTER_API_KEY=sk-or-..." "# OPENROUTER_MODEL=deepseek/deepseek-chat" > "$ETC/env"
+  chmod 600 "$ETC/env"
+fi
+
 echo "==> Service"
 cat > /etc/systemd/system/sparsity.service <<EOF
 [Unit]
@@ -93,6 +98,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+EnvironmentFile=-/etc/sparsity/env
 User=sparsity
 WorkingDirectory=$APP
 Environment=SPARSITY_SERVER=1

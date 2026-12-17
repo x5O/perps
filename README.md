@@ -27,6 +27,21 @@ perp engine (positioning, structure, flow, narrative), fundamentals, HL top trad
 After that, anything pushed to `main` is live within 30 seconds. A change to `sparsity-perps.html`
 only needs a page refresh; a change to `sparsity_feed.py` restarts the feed by itself.
 
+## LLM narrative
+
+The narrative section asks an LLM to research the asset. Put one key in `/etc/sparsity/env`, then restart:
+
+```
+sudo nano /etc/sparsity/env
+#   OPENROUTER_API_KEY=sk-or-...           (OpenRouter, default model deepseek/deepseek-chat, web search plugin)
+#   OPENROUTER_MODEL=deepseek/deepseek-chat
+#   XAI_API_KEY=...                        (Grok, searches X directly; used first if set)
+#   ANTHROPIC_API_KEY=...                  (Claude with web search)
+sudo systemctl restart sparsity
+```
+
+Each coin, side and horizon is researched at most once per 30 minutes (`SPARSITY_LLM_TTL`).
+
 ## Useful commands on the server
 
 ```
