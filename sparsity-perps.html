@@ -468,6 +468,7 @@ const logo=raw=>{raw=String(raw||'?');const eq=raw.includes(':'),tk=(eq?raw.spli
 const dec=p=>{const a=Math.abs(p);return a>=1000?1:a>=10?2:a>=1?3:a>=0.01?4:6};
 const fp=p=>{if(!isNum(p))return '-';p=+p;const a=Math.abs(p);return a>=1000?p.toLocaleString('en-US',{maximumFractionDigits:1}):a>=0.0001?p.toFixed(dec(p)):p.toPrecision(4)};
 const fu=v=>{if(!isNum(v))return '-';const a=Math.abs(v),s=v<0?'-':'';return s+'$'+(a>=1e12?(a/1e12).toFixed(2)+'T':a>=1e9?(a/1e9).toFixed(2)+'B':a>=1e6?(a/1e6).toFixed(2)+'M':a>=1e3?(a/1e3).toFixed(1)+'K':a.toFixed(0))};
+const nf=(v,d=1)=>isNum(v)?(+v).toFixed(d):'-';
 const pct=(v,d=2)=>isNum(v)?(v>0?'+':'')+(+v).toFixed(d)+'%':'-';
 const sign=v=>v>0?'up':v<0?'dn':'';
 const flash=(el,msg)=>{const e=$(el);if(e){e.textContent=msg;clearTimeout(e._t);e._t=setTimeout(()=>e.textContent='',5000)}};
@@ -612,10 +613,13 @@ const RELAY_HOSTS=['fapi.binance.com','api.binance.com','api.hyperliquid.xyz','a
 const relayUrl=u=>(S.feed.url||'').replace(/\/$/,'')+'/proxy?u='+encodeURIComponent(u);
 async function j(url,opt){
  let host='';try{host=new URL(url).host}catch(e){}
- const relay=RELAY_HOSTS.includes(host)&&S.feed.url;
- const go=async u=>{const r=await fetch(u,opt);if(!r.ok){if(r.status===451||r.status===403&&/binance/.test(host))throw new Error(`HTTP ${r.status}: ${host} blocks this ${VIA[host]?'server':'network'}'s region`);throw new Error('HTTP '+r.status)}return r.json()};
- if(relay&&VIA[host])return go(relayUrl(url));
- try{return await go(url)}catch(e){if(relay&&e instanceof TypeError){VIA[host]=true;return go(relayUrl(url))}throw e}
+ const relay=RELAY_HOSTS.includes(host)&&S.feed.url,feed=S.feed.url&&url.startsWith(S.feed.url.replace(/\/$/,''));
+ const go=async(u,ms)=>{const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),ms);
+  try{const r=await fetch(u,{...(opt||{}),signal:ctl.signal});if(!r.ok){if(r.status===451||r.status===403&&/binance/.test(host))throw new Error(`HTTP ${r.status}: ${host} blocks this ${VIA[host]?'server':'network'}'s region`);throw new Error('HTTP '+r.status)}return await r.json()}
+  catch(e){if(e.name==='AbortError'){const x=new TypeError('timeout');x.timeout=true;throw x}throw e}finally{clearTimeout(t)}};
+ const ms=feed?20000:12000;
+ if(relay&&VIA[host])return go(relayUrl(url),20000);
+ try{return await go(url,ms)}catch(e){if(relay&&e instanceof TypeError){VIA[host]=true;return go(relayUrl(url),20000)}if(e.timeout)throw new Error('timed out: '+host);throw e}
 }
 const K=k=>({t:+k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5],qv:+k[7],tbq:+k[10],d:(+k[10])-((+k[7])-(+k[10]))});
 const SYMS={};
@@ -899,11 +903,11 @@ function engineText(e,c,vd){
   `Narrative: ${vd.ns.res}, ${vd.ns.why}${vd.nx?'. '+vd.nx:''}`,
   `Book: bid share ±${b1*100}% ${e.share[b1].v!=null?(e.share[b1].v*100).toFixed(0)+'%':'-'}${e.share[b1].full?'':' (rough)'}, walls ${wb}`,
   `RSI ${H.rsiL[0]} ${e.rsi1?.toFixed(0)}, ${H.rsiL[1]} ${e.rsi4?.toFixed(0)}${e.div?', '+e.div.toLowerCase()+' divergence':''}`,
-  ...(e.fund&&e.fund.kind==='equity'?[`Fundamentals: MC ${fu(e.fund.mcap)}, revenue TTM ${fu(e.fund.rev_ttm)}${isNum(e.fund.rev_yoy_pct)?' ('+pct(e.fund.rev_yoy_pct,0)+' YoY)':''}, P/E ${isNum(e.fund.pe)?e.fund.pe.toFixed(1)+'x':'n/a'}, P/S ${isNum(e.fund.ps)?e.fund.ps.toFixed(1)+'x':'n/a'}, FCF yield ${isNum(e.fund.fcf_yield_pct)?e.fund.fcf_yield_pct.toFixed(1)+'%':'n/a'}`]:[]),
+  ...(e.fund&&e.fund.kind==='equity'?[`Fundamentals: MC ${fu(e.fund.mcap)}, revenue TTM ${fu(e.fund.rev_ttm)}${isNum(e.fund.rev_yoy_pct)?' ('+pct(e.fund.rev_yoy_pct,0)+' YoY)':''}, P/E ${isNum(e.fund.pe)?e.fund.pe.toFixed(1)+'x':'n/a'}, P/S ${isNum(e.fund.ps)?e.fund.ps.toFixed(1)+'x':'n/a'}, FCF yield ${isNum(e.fund.fcf_yield_pct)?nf(e.fund.fcf_yield_pct,1)+'%':'n/a'}`]:[]),
   ...(e.cls==='equity'&&e.ses?[`Session: ${e.ses.label}, perp ${pct(e.prem*100,2)} vs oracle`]:[]),
   ...(e.fund&&e.fund.ratios?[`Fundamentals: MC ${fu(e.fund.mcap)}, FDV ${fu(e.fund.fdv)}, TVL ${fu(e.fund.tvl||e.fund.chain_tvl)}, fees ${e.fund.ratios.fees_annual?fu(e.fund.ratios.fees_annual)+'/yr':'n/a'}, P/S ${isNum(e.fund.ratios.p_rev)?e.fund.ratios.p_rev.toFixed(1)+'x':'n/a'}`]:[]),
-  ...(e.hlc&&e.hlc.asset&&e.hlc.asset.status==='live'&&e.hlc.asset.top_agg&&(e.hlc.asset.top_agg.longs+e.hlc.asset.top_agg.shorts)?[`Best ${e.coin} traders (top ${e.hlc.asset.top_n} by ${e.coin} PnL): ${e.hlc.asset.top_agg.long_pct.toFixed(0)}% long, ${e.hlc.asset.top_agg.longs}L/${e.hlc.asset.top_agg.shorts}S, S/L ${e.hlc.asset.top_agg.sl_ratio_notional!=null?e.hlc.asset.top_agg.sl_ratio_notional.toFixed(2):'n/a'}, avg entry L ${fp(e.hlc.asset.top_agg.avg_entry_long)} S ${fp(e.hlc.asset.top_agg.avg_entry_short)}`]:[]),
-  ...(e.hlc&&e.hlc.status==='live'&&(e.hlc.longs+e.hlc.shorts)?[`HL top 150 overall: ${e.hlc.long_pct.toFixed(0)}% long by notional, ${e.hlc.longs}L/${e.hlc.shorts}S, S/L ${e.hlc.sl_ratio_notional!=null?e.hlc.sl_ratio_notional.toFixed(2):'n/a'}, avg entry L ${fp(e.hlc.avg_entry_long)} S ${fp(e.hlc.avg_entry_short)}`]:[]),
+  ...(e.hlc&&e.hlc.asset&&e.hlc.asset.status==='live'&&e.hlc.asset.top_agg&&(e.hlc.asset.top_agg.longs+e.hlc.asset.top_agg.shorts)?[`Best ${e.coin} traders (top ${e.hlc.asset.top_n} by ${e.coin} PnL): ${nf(e.hlc.asset.top_agg.long_pct,0)}% long, ${e.hlc.asset.top_agg.longs}L/${e.hlc.asset.top_agg.shorts}S, S/L ${e.hlc.asset.top_agg.sl_ratio_notional!=null?nf(e.hlc.asset.top_agg.sl_ratio_notional,2):'n/a'}, avg entry L ${fp(e.hlc.asset.top_agg.avg_entry_long)} S ${fp(e.hlc.asset.top_agg.avg_entry_short)}`]:[]),
+  ...(e.hlc&&e.hlc.status==='live'&&(e.hlc.longs+e.hlc.shorts)?[`HL top 150 overall: ${nf(e.hlc.long_pct,0)}% long by notional, ${e.hlc.longs}L/${e.hlc.shorts}S, S/L ${e.hlc.sl_ratio_notional!=null?nf(e.hlc.sl_ratio_notional,2):'n/a'}, avg entry L ${fp(e.hlc.avg_entry_long)} S ${fp(e.hlc.avg_entry_short)}`]:[]),
   ...(e.topP&&e.topP.length?[`Binance top traders L/S ${e.topP.at(-1).toFixed(2)}, all accounts ${e.lsr?e.lsr.toFixed(2):'n/a'}`]:[]),
   '',`Context for a ${e.side}`,...vd.wd.map(w=>`${w.k}: ${w.l.toLowerCase()}, ${w.why}`));
  const nc=nextCatalyst();if(nc)lines.push(`Next catalyst: ${nc.title}, ${new Date(nc.when).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}`);
@@ -924,7 +928,8 @@ const SEC=[['checks','Checks'],['plan','Plan'],['narrative','Narrative'],['conte
 function sec(k,title,summary,body){const open=(S.ui&&S.ui[k])!==false;return `<details class="sec" data-sec="${k}" ${open?'open':''}><summary><span class="sh">${title}</span><span class="ss">${summary}</span><svg class="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></summary><div class="sb">${body}</div></details>`}
 const rowv=(k,v,d,cls='')=>`<div class="rv"><span class="rk">${k}</span><span class="rx ${cls}">${v}</span>${d?`<span class="rd">${d}</span>`:''}</div>`;
 const tagSt=(res)=>({pass:['Pass','up'],fail:['Fail','dn'],neutral:['Neutral','wn'],unknown:['Unchecked','mut']}[res]);
-function renderSide(){
+function renderSide(){try{renderSideInner()}catch(err){console.error(err);const el=$('#side');el.innerHTML=`<div class="banner" style="margin-top:6px"><span class="dot"></span>Panel error: ${esc(err.message)}</div><p class="note">Data loaded, but drawing the panel failed. Send this message to fix it.</p><button class="btn s" data-a="run">Retry</button>`}}
+function renderSideInner(){
  const el=$('#side');const e=E,coin=curId(),tkn=curTk();
  const head=`<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div class="row" style="gap:10px;flex-wrap:nowrap">${logo(isEq()?coin:tkn)}<div><div style="font-weight:600;font-size:18px;line-height:1.1">${esc(tkn)}${isEq()?` <span class="tag" style="font-size:10px;padding:3px 6px">${esc(coin.split(':')[0])}</span>`:''}</div><div class="m note" id="sidePx">${e&&e.px&&e.id===coin?fp(e.px)+' · <span class="'+sign(e.chg24)+'">'+pct(e.chg24*100)+'</span> 24h':'Perp engine'}</div></div></div>${seg([['long','Long'],['short','Short']],S.engine.side,'eside')}</div>
  <div class="hzr">${seg([['swing','Swing'],['scalp','Scalp']],S.engine.horizon,'ehz')}<span class="m note">${hzOf().note}</span></div>`;
@@ -954,7 +959,7 @@ function renderSide(){
  const up=S.engine.upcoming||[has('listing')&&'listing',has('upgrade')&&'upgrade or mainnet',has('etf')&&'ETF',has('earnings')&&'earnings',has('guidance')&&'guidance',has('acquisition')&&'M&A',has('buyback')&&'buyback',has('split')&&'stock split'].filter(Boolean).map(x=>x+' in recent headlines').join(', ');
  const unl=S.engine.unlocks||(has('unlock')?'Unlock mentioned in the last 7 days. Check the schedule.':'');
  const risk=[has('hack')&&'hack or exploit',has('delist')&&'delisting',has('legal')&&'legal or regulatory',has('recall')&&'recall',has('offering')&&'share offering',has('downgrade')&&'analyst downgrade'].filter(Boolean).join(', ');
- const sentTxt=S.engine.sentiment||(N?`Headline tone ${N.sentiment>0?'+':''}${N.sentiment.toFixed(2)}`:'');
+ const sentTxt=S.engine.sentiment||(N?`Headline tone ${N.sentiment>0?'+':''}${nf(N.sentiment,2)}`:'');
  const reg=S.engine.regional||(e.cls==='equity'?`${e.ses.label}. Perp ${pct(e.prem*100,2)} vs oracle ${fp(e.oracle)}${e.ses.open?'':', so off-hours moves are HL traders alone'}`:'')||(e.cbp!=null?`Coinbase premium ${pct(e.cbp,3)}${Math.abs(e.cbp)<0.03?', US and offshore in line':e.cbp>0?', US paying up':', US selling into offshore'}`:'')+(e.hl?`. HL funding ${(e.hl.f8*100).toFixed(4)}% vs Binance ${(e.f8*100).toFixed(4)}%`:'');
  const nt=(v)=>v?esc(v):'<span class="mut">Not checked</span>';
  const narrative=sec('narrative','Narrative',`<span class="${st[1]}">${strengthTxt}</span>${N&&isNum(N.count_2d)?`<b>${N.count_2d} in 2d</b>`:''}`,
@@ -975,12 +980,12 @@ function renderSide(){
  const F=e.fund,R=F&&F.ratios||{},xf=v=>isNum(v)?(v>=100?v.toFixed(0):v.toFixed(1))+'x':'-';
  const fsum=F?`<b>MC ${fu(F.mcap)}</b>${isNum(R.p_rev)?`<span>P/S ${xf(R.p_rev)}</span>`:isNum(R.fdv_mcap)?`<span>FDV ${xf(R.fdv_mcap)}</span>`:''}`:'<span class="mut">Feed off</span>';
  const fbody=F?rowv('Market cap',fu(F.mcap),[F.name,F.category,F.protocols&&F.protocols.length>1?F.protocols.slice(0,3).join(', '):''].filter(Boolean).map(esc).join(' · '))
-  +rowv('FDV',`${fu(F.fdv)} <span class="mut">${xf(R.fdv_mcap)}</span>`,isNum(R.circ_pct)?`${R.circ_pct.toFixed(0)}% of supply circulating. ${R.circ_pct<50?'Heavy dilution still ahead.':R.circ_pct<80?'Meaningful supply still to unlock.':'Most supply is out.'}`:'Supply data missing.')
+  +rowv('FDV',`${fu(F.fdv)} <span class="mut">${xf(R.fdv_mcap)}</span>`,isNum(R.circ_pct)?`${nf(R.circ_pct,0)}% of supply circulating. ${R.circ_pct<50?'Heavy dilution still ahead.':R.circ_pct<80?'Meaningful supply still to unlock.':'Most supply is out.'}`:'Supply data missing.')
   +rowv('TVL',fu(F.tvl||F.chain_tvl),isNum(R.mcap_tvl)?`MC/TVL ${xf(R.mcap_tvl)}${F.chain?'. Chain TVL':''}`:'No TVL on DefiLlama.')
   +rowv('Fees',R.fees_annual?fu(R.fees_annual)+'/yr':'-',R.fees_annual?`30d annualized. P/F ${xf(R.p_fees)}. ${isNum(R.fee_momentum)?'Last 7d run rate '+(R.fee_momentum>=1?'+':'')+((R.fee_momentum-1)*100).toFixed(0)+'% vs 30d.':''}`:'No fee data on DefiLlama.')
   +rowv('Revenue',R.revenue_annual?fu(R.revenue_annual)+'/yr':'-',R.revenue_annual?`Protocol revenue. P/S ${xf(R.p_rev)}.`:'No revenue data.')
-  +rowv('To holders',R.holders_annual?fu(R.holders_annual)+'/yr':'-',R.holders_annual?`Buybacks or distributions, ${R.holders_yield_pct.toFixed(1)}% of market cap per year.`:'Nothing reaches token holders, or not tracked.')
-  +rowv('Volume',fu(F.volume24h),isNum(R.vol_mcap_pct)?`${R.vol_mcap_pct.toFixed(1)}% of market cap traded in 24h.`:'')
+  +rowv('To holders',R.holders_annual?fu(R.holders_annual)+'/yr':'-',R.holders_annual?`Buybacks or distributions, ${nf(R.holders_yield_pct,1)}% of market cap per year.`:'Nothing reaches token holders, or not tracked.')
+  +rowv('Volume',fu(F.volume24h),isNum(R.vol_mcap_pct)?`${nf(R.vol_mcap_pct,1)}% of market cap traded in 24h.`:'')
   +rowv('From ATH',isNum(F.ath_chg_pct)?pct(F.ath_chg_pct,0):'-',[isNum(F.chg_30d_pct)?'30d '+pct(F.chg_30d_pct,0):'',isNum(F.chg_1y_pct)?'1y '+pct(F.chg_1y_pct,0):''].filter(Boolean).join(' · '))
   +`<p class="note" style="margin:8px 0 0">DefiLlama and CoinGecko via the local feed. Unlock schedules sit behind DefiLlama's paid plan.</p>`
   :`<p class="note">Start sparsity_feed.py to load DefiLlama and CoinGecko fundamentals.</p>`;
@@ -989,9 +994,9 @@ function renderSide(){
  const fbodyE=eqF?(F.kind==='index'?`<p class="note">${esc(F.note||'No company filings for this market.')}</p>`:
    rowv('Market cap',fu(F.mcap),esc(F.name||'')+(F.shares?` · ${F.shares>=1e9?(F.shares/1e9).toFixed(2)+'B':(F.shares/1e6).toFixed(0)+'M'} shares`:''))
   +rowv('Revenue',F.rev_ttm?fu(F.rev_ttm):'-',F.rev_ttm?`Trailing 12 months${isNum(F.rev_yoy_pct)?', '+pct(F.rev_yoy_pct,1)+' YoY':''}. P/S ${xf(F.ps)}.`:'No revenue in filings.')
-  +rowv('Net income',F.ni_ttm!=null?fu(F.ni_ttm):'-',`${isNum(F.net_margin_pct)?'Net margin '+F.net_margin_pct.toFixed(1)+'%. ':''}${isNum(F.pe)?'P/E '+xf(F.pe)+'.':F.ni_ttm!=null&&F.ni_ttm<=0?'Loss making, no P/E.':''}`)
-  +rowv('Gross margin',isNum(F.gross_margin_pct)?F.gross_margin_pct.toFixed(1)+'%':'-','')
-  +rowv('Free cash flow',F.fcf_ttm!=null?fu(F.fcf_ttm):'-',isNum(F.fcf_yield_pct)?`FCF yield ${F.fcf_yield_pct.toFixed(1)}% of market cap.`:'')
+  +rowv('Net income',F.ni_ttm!=null?fu(F.ni_ttm):'-',`${isNum(F.net_margin_pct)?'Net margin '+nf(F.net_margin_pct,1)+'%. ':''}${isNum(F.pe)?'P/E '+xf(F.pe)+'.':F.ni_ttm!=null&&F.ni_ttm<=0?'Loss making, no P/E.':''}`)
+  +rowv('Gross margin',isNum(F.gross_margin_pct)?nf(F.gross_margin_pct,1)+'%':'-','')
+  +rowv('Free cash flow',F.fcf_ttm!=null?fu(F.fcf_ttm):'-',isNum(F.fcf_yield_pct)?`FCF yield ${nf(F.fcf_yield_pct,1)}% of market cap.`:'')
   +rowv('From 52w high',isNum(F.from_52w_high_pct)?pct(F.from_52w_high_pct,1):'-',F.last_quarter_end?'Latest filed quarter ends '+esc(F.last_quarter_end)+'.':'')
   +`<p class="note" style="margin:8px 0 0">SEC EDGAR filings and the Yahoo price via the feed. Earnings dates go in the Catalysts tab.</p>`):'';
  const fundamentalsSec=sec('fund','Fundamentals',eqF?fsumE:fsum,eqF?fbodyE:fbody);
@@ -1001,8 +1006,8 @@ function renderSide(){
  const aLive=Aa&&Aa.status==='live'&&Aa.top_n>0,At=aLive?Aa.top_agg:null,aHold=At?At.longs+At.shorts:0;
  const lean=aHold?At.long_pct:null,against=isNum(lean)&&(long?lean<35:lean>65),with_=isNum(lean)&&(long?lean>65:lean<35);
  const under=(avg,sideL)=>isNum(avg)?(sideL?(e.px<avg?'underwater':'in profit'):(e.px>avg?'underwater':'in profit')):'';
- const slx=g=>g&&g.sl_ratio_notional!=null?g.sl_ratio_notional.toFixed(2):'-';
- const tsum=aHold?`<span class="${lean>=50?'ac':'op'}">${lean.toFixed(0)}% long</span><b>S/L ${slx(At)}</b>`:Aa&&Aa.status!=='live'?'<span class="mut">Collecting</span>':tp?`<b>Binance top L/S ${tp.toFixed(2)}</b>`:'<span class="mut">-</span>';
+ const slx=g=>g&&g.sl_ratio_notional!=null?nf(g.sl_ratio_notional,2):'-';
+ const tsum=aHold?`<span class="${lean>=50?'ac':'op'}">${nf(lean,0)}% long</span><b>S/L ${slx(At)}</b>`:Aa&&Aa.status!=='live'?'<span class="mut">Collecting</span>':tp?`<b>Binance top L/S ${tp.toFixed(2)}</b>`:'<span class="mut">-</span>';
  const nm=t=>t.name?esc(t.name):esc(t.addr.slice(0,6)+'…'+t.addr.slice(-4));
  let tbody='';
  if(!Hc)tbody+=rowv('Top traders','-','Start sparsity_feed.py to find the top traders of each asset.');
@@ -1010,16 +1015,16 @@ function renderSide(){
  else{
   tbody+=rowv('Asset read',aHold?`<span class="${against?'dn':with_?'up':'mut'}">${against?'Against you':with_?'With you':'Split'}</span>`:'<span class="mut">Flat</span>',`The ${Aa.top_n} best ${esc(e.coin)} traders by realized PnL in ${esc(e.coin)}, from ${Aa.scored} wallets scored out of ${Aa.seen} seen trading it. ${aHold?`${aHold} hold it now: ${At.longs} long, ${At.shorts} short.`:'None of them hold it right now.'}`);
   if(aHold){
-   tbody+=rowv('Notional',`<span class="ac">${fu(At.long_notional)}</span> / <span class="op">${fu(At.short_notional)}</span>`,`S/L by notional ${slx(At)}, by count ${At.sl_ratio_count!=null?At.sl_ratio_count.toFixed(2):'-'}.${At.net_change!=null?' Net '+(At.net_change>=0?'+':'')+fu(At.net_change)+' since the last read.':''}`)
+   tbody+=rowv('Notional',`<span class="ac">${fu(At.long_notional)}</span> / <span class="op">${fu(At.short_notional)}</span>`,`S/L by notional ${slx(At)}, by count ${At.sl_ratio_count!=null?nf(At.sl_ratio_count,2):'-'}.${At.net_change!=null?' Net '+(At.net_change>=0?'+':'')+fu(At.net_change)+' since the last read.':''}`)
     +rowv('Avg entry',`${fp(At.avg_entry_long)} / ${fp(At.avg_entry_short)}`,`Their longs are ${under(At.avg_entry_long,true)||'none'}, shorts ${under(At.avg_entry_short,false)||'none'} at ${fp(e.px)}.`)
-    +rowv('Liq zones',`${fp(At.avg_liq_long)} / ${fp(At.avg_liq_short)}`,`Avg leverage ${At.avg_lev?At.avg_lev.toFixed(1)+'x':'-'}.`);
+    +rowv('Liq zones',`${fp(At.avg_liq_long)} / ${fp(At.avg_liq_short)}`,`Avg leverage ${At.avg_lev?nf(At.avg_lev,1)+'x':'-'}.`);
   }
   tbody+=`<div class="rk" style="margin-top:10px">Best ${esc(e.coin)} traders</div><div class="tpr th"><span></span><span>#</span><span>${esc(e.coin)} PnL</span><span>Now</span><span>Entry</span><span>uPnL</span></div>`
    +Aa.top.slice(0,8).map(t=>`<div class="tpr" title="${esc(t.addr)}"><span class="${t.side==='long'?'ac':t.side==='short'?'op':'mut'}">${t.side==='long'?'L':t.side==='short'?'S':'·'}</span><span>${t.asset_rank}</span><span class="up">${fu(t.coin_pnl)}</span><span>${t.side?fu(t.notional):'flat'}</span><span>${t.side?fp(t.entry):''}</span><span class="${sign(t.upnl)}">${t.side?fu(t.upnl):''}</span></div>`).join('');
-  const W=Aa.worst_agg;if(W&&(W.longs+W.shorts))tbody+=rowv('Worst traders',`${W.long_pct.toFixed(0)}% long`,`The biggest losers on ${esc(e.coin)} lean ${W.long_pct>=50?'long':'short'}. Fading them is a classic read.`);
-  const Al=Aa.all_agg;if(Al&&(Al.longs+Al.shorts))tbody+=rowv('Everyone',`${Al.long_pct.toFixed(0)}% long`,`All ${Al.longs+Al.shorts} checked wallets holding ${esc(e.coin)}. S/L ${slx(Al)}.`);
+  const W=Aa.worst_agg;if(W&&(W.longs+W.shorts))tbody+=rowv('Worst traders',`${nf(W.long_pct,0)}% long`,`The biggest losers on ${esc(e.coin)} lean ${W.long_pct>=50?'long':'short'}. Fading them is a classic read.`);
+  const Al=Aa.all_agg;if(Al&&(Al.longs+Al.shorts))tbody+=rowv('Everyone',`${nf(Al.long_pct,0)}% long`,`All ${Al.longs+Al.shorts} checked wallets holding ${esc(e.coin)}. S/L ${slx(Al)}.`);
  }
- if(Hc&&Hc.status==='live'&&(Hc.longs+Hc.shorts)>0)tbody+=rowv('HL top 150',`${Hc.long_pct.toFixed(0)}% long`,`The overall best HL wallets: ${Hc.longs} long, ${Hc.shorts} short in ${esc(e.coin)}. S/L ${slx(Hc)}.`);
+ if(Hc&&Hc.status==='live'&&(Hc.longs+Hc.shorts)>0)tbody+=rowv('HL top 150',`${nf(Hc.long_pct,0)}% long`,`The overall best HL wallets: ${Hc.longs} long, ${Hc.shorts} short in ${esc(e.coin)}. S/L ${slx(Hc)}.`);
  tbody+=(e.cls==='equity'?'':rowv('Binance top',tp?`L/S ${tp.toFixed(2)}`:'-',tp?`Top trader positions. S/L ${(1/tp).toFixed(2)}${chgR(e.topP)!=null?', '+(chgR(e.topP)>=0?'+':'')+chgR(e.topP).toFixed(2)+' over the window':''}. Accounts L/S ${ta?ta.toFixed(2):'-'}.`:'No top trader data.')
   +rowv('Binance all',gl?`L/S ${gl.toFixed(2)}`:'-',gl?`All accounts. S/L ${(1/gl).toFixed(2)}. ${gl>2?'Retail leans hard long.':gl<0.8?'Retail leans short.':''}`:''));
  const tradersSec=sec('hl','Top traders',tsum,tbody);
@@ -1041,7 +1046,8 @@ function renderSide(){
  el.querySelectorAll('details.sec').forEach(d=>d.addEventListener('toggle',()=>{S.ui=S.ui||{};S.ui[d.dataset.sec]=d.open;save();if(d.open)placeFills()}));
  placeFills();
 }
-function renderTradeMore(){
+function renderTradeMore(){try{renderTradeMoreInner()}catch(err){console.error(err);$('#tradeMore').innerHTML=`<p class="note">Detail cards failed: ${esc(err.message)}</p>`}}
+function renderTradeMoreInner(){
  const o=$('#tradeMore'),e=E;if(!e||e.err||e.score===undefined||e.id!==curId()){o.innerHTML=isEq()?eqTable():'';return}
  const c=ctx(),vd=verdict(e,c),txt=engineText(e,c,vd),N=FEED.macro&&FEED.macro.news,H=hzOf(e.hz);
  const hl=(h,cls)=>`<div class="hl"><span class="dot ${h.tag>0?'acc':h.tag<0?'opp':''}"></span><div><a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a><div class="note m">${esc(h.source||'')}${h.ts?' · '+new Date(h.ts*1000).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):''}</div></div></div>`;
@@ -1065,7 +1071,7 @@ function renderTradeMore(){
    ${e.walls.slice(0,6).map(w=>`<div class="row m" style="justify-content:space-between;border-bottom:1px solid var(--rule);padding:6px 0;font-size:13px"><span style="color:${w.side==='bid'?'var(--acc)':'var(--opp)'}">${w.side} ${fp(w.price)}</span><span>${fu(w.usd)}</span><span class="${w.x>=3?'':'mut'}">x${w.x.toFixed(1)}</span><span class="mut">${esc(w.book)}</span></div>`).join('')||'<p class="note">No walls above noise.</p>'}
    <p class="note">Walls are intentions. Check they persist before trusting one.</p>
   </div></div>
-  ${isEq()?eqTable():''}${(()=>{const T0=FEED.hlTop;if(!T0||!T0.most_long)return '';const inC=x=>isEq()===x.coin.includes(':'),T={...T0,most_long:T0.most_long.filter(inC),most_short:T0.most_short.filter(inC)};const r=(x)=>`<tr data-a="pick" data-v="${esc(x.coin)}" style="cursor:pointer" title="Open ${esc(x.coin)} on the chart"><td class="m">${logo(x.coin)} ${esc(x.coin)}</td><td class="m ${x.net>=0?'ac':'op'}">${fu(x.net)}</td><td class="m">${x.long_pct!=null?x.long_pct.toFixed(0)+'%':'-'}</td><td class="m">${x.longs}/${x.shorts}</td></tr>`;
+  ${isEq()?eqTable():''}${(()=>{const T0=FEED.hlTop;if(!T0||!T0.most_long)return '';const inC=x=>isEq()===x.coin.includes(':'),T={...T0,most_long:T0.most_long.filter(inC),most_short:T0.most_short.filter(inC)};const r=(x)=>`<tr data-a="pick" data-v="${esc(x.coin)}" style="cursor:pointer" title="Open ${esc(x.coin)} on the chart"><td class="m">${logo(x.coin)} ${esc(x.coin)}</td><td class="m ${x.net>=0?'ac':'op'}">${fu(x.net)}</td><td class="m">${x.long_pct!=null?nf(x.long_pct,0)+'%':'-'}</td><td class="m">${x.longs}/${x.shorts}</td></tr>`;
    const tb=(t,arr)=>`<div><div class="lbl" style="margin-bottom:4px">${t}</div><table class="t"><thead><tr><th>Coin</th><th>Net</th><th>Long</th><th>L/S wallets</th></tr></thead><tbody>${arr.slice(0,8).map(r).join('')}</tbody></table></div>`;
    const lp=T.total_long+T.total_short?T.total_long/(T.total_long+T.total_short)*100:null;
    return `<div class="card"><div class="ch"><div><h2>${lp!=null?`Top HL traders are ${lp.toFixed(0)}% long across the book.`:'Top HL traders'}</h2><p>Top ${T.cohort} wallets by 30d PnL, ${T.wallets_in_market} in a position. ${fu(T.total_long)} long, ${fu(T.total_short)} short.${T.at?' Scanned '+new Date(T.at*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'.':''}</p></div><span class="pill"><span class="dot ${T.status==='live'?'ok':'wn'}"></span>${esc(T.status)}</span></div>
@@ -1114,7 +1120,8 @@ async function loadChart(){
 async function pollBar(){if(document.hidden||S.tab!=='trade')return;const id=curId(),key=id+'|'+S.chart.iv;try{const nb=await getBars(S.chart.iv,2);if(CHART_KEY!==key)return;
  nb.forEach(b=>{const last=BARS.at(-1);if(last&&b.t===last.t)BARS[BARS.length-1]=b;else if(!last||b.t>last.t)BARS.push(b);CS.update({time:b.t/1000,open:b.o,high:b.h,low:b.l,close:b.c})});
  const px=BARS.at(-1).c,sp=$('#sidePx');if(sp&&E&&E.id===id&&E.chg24!=null)sp.innerHTML=fp(px)+' · <span class="'+sign(E.chg24)+'">'+pct(E.chg24*100)+'</span> 24h'}catch(e){}}
-function drawPlan(){
+function drawPlan(){try{drawPlanInner()}catch(err){console.error(err)}}
+function drawPlanInner(){
  if(!CS)return;PL.forEach(l=>{try{CS.removePriceLine(l)}catch(e){}});PL=[];
  const e=E;if(!e||e.err||e.score===undefined||e.id!==curId()||!BARS.length){AV.setData([]);return}
  const acc=cssv('--acc'),opp=cssv('--opp'),mut=cssv('--muted');
