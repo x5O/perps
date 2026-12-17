@@ -133,8 +133,6 @@ pre.out{white-space:pre-wrap;background:var(--paper);border:1px solid var(--rule
 .arw:hover{background:var(--track)}.chip span:last-child{font-size:12px}.chip.on{border-color:var(--ink);color:var(--ink)}
 #chart{height:calc(100vh - 230px - var(--panes,0px));min-height:420px;position:relative}
 .pane{height:110px;position:relative;border-top:1px solid var(--rule)}
-#liqCv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
-#chart>.tv-lightweight-charts{position:relative;z-index:1}
 .plbl{position:absolute;left:6px;top:4px;z-index:3;font:500 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);pointer-events:none}
 .ind{gap:14px;margin-top:8px;font-size:13px;color:var(--ink2)}.ind label{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
 @media(max-width:700px){#chart{height:420px;min-height:0}}
@@ -185,7 +183,7 @@ details.sec summary::-webkit-details-marker{display:none}
       <div class="pane" id="paneOi" hidden><span class="plbl" id="oiLbl">Open interest</span></div>
       <div class="pane" id="paneCvd" hidden><span class="plbl" id="cvdLbl">CVD</span></div>
       <div class="row ind" id="indTog"></div>
-      <div class="leg" style="margin-top:10px"><span><i class="sw" style="background:var(--acc)"></i>Entry and targets</span><span><i class="sw" style="background:var(--opp)"></i>Stop</span><span><i class="sw" style="background:var(--ink2)"></i>AVWAP</span><span><i class="sw" style="background:var(--muted);opacity:.5"></i>Other levels</span><span><i class="sw" style="background:var(--amber);opacity:.6"></i>Liquidation map</span><span class="m mut" id="chartSrc" style="margin-left:auto"></span></div>
+      <div class="leg" style="margin-top:10px"><span><i class="sw" style="background:var(--acc)"></i>Entry and targets</span><span><i class="sw" style="background:var(--opp)"></i>Stop</span><span><i class="sw" style="background:var(--ink2)"></i>AVWAP</span><span><i class="sw" style="background:var(--muted);opacity:.5"></i>Other levels</span><span><i class="sw" style="background:var(--ink)"></i>EMA 9 · 21 · 200</span><span class="m mut" id="chartSrc" style="margin-left:auto"></span></div>
     </div>
     <aside class="card side" id="side" aria-live="polite"></aside>
   </div>
@@ -381,12 +379,12 @@ const DEF={v:2,theme:'light',tab:'trade',
   crypto:[['COINBASE:BTCUSD','Bitcoin','BTC'],['COINBASE:ETHUSD','Ethereum','ETH'],['BINANCE:ENAUSDT','Ethena','ENA']]
  },
  sel:'CME_MINI:NQ1!',
- chart:{sym:'BTC',iv:'4h',levels:true,ind:{vol:true,vwap:true,rsi:true,oi:true,cvd:true,liq:true},quick:['BTC','ETH','SOL','HYPE','ZEC'],cls:'crypto',eq:''},
+ chart:{sym:'BTC',iv:'4h',levels:true,ind:{ema:true,vol:true,vwap:true,rsi:true,oi:true,cvd:true},quick:['BTC','ETH','SOL','HYPE','ZEC'],cls:'crypto',eq:''},
  engine:{side:'long',horizon:'swing',account:10000,risk_pct:1,thesis:'',narrMode:'auto',catalyst:'',upcoming:'',unlocks:'',sentiment:'',regional:'',regimeChange:false},
  ui:{checks:true,plan:true,narrative:false,fund:false,hl:false,big:false,context:false}
 };
 const NESTED=['readings','tape','engine','watch','chart','feed','ui'];
-const IND_DEF={vol:true,vwap:true,rsi:true,oi:true,cvd:true,liq:true};
+const IND_DEF={ema:true,vol:true,vwap:true,rsi:true,oi:true,cvd:true};
 function merge(base,r){for(const k in r){if(!(k in base))continue;if(NESTED.includes(k)&&r[k]&&typeof r[k]==='object'&&!Array.isArray(r[k]))base[k]=Object.assign(base[k],r[k]);else base[k]=r[k]}base.v=2;return base}
 function load(){try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&r.v===2)return merge(clone(DEF),r)}catch(e){}
  try{const r=JSON.parse(localStorage.getItem(KEY1));if(r&&r.v===1){const s=merge(clone(DEF),r);s.tab='trade';if(r.engine&&r.engine.coin)s.chart.sym=r.engine.coin;if(r.feedUrl)s.feed.url=r.feedUrl;return s}}catch(e){}
@@ -1132,7 +1130,7 @@ function renderSideInner(){
  const LM=Hc&&Hc.liqmap,lmRows=LM&&LM.levels||[],near=(side)=>lmRows.filter(l=>side==='l'?(l[0]<e.px&&l[0]>e.px*0.95):(l[0]>e.px&&l[0]<e.px*1.05)).reduce((a,l)=>a+(side==='l'?l[1]:l[2]),0);
  const bigL=[...lmRows].filter(l=>l[0]<e.px).sort((a,b)=>b[1]-a[1])[0],bigS=[...lmRows].filter(l=>l[0]>e.px).sort((a,b)=>b[2]-a[2])[0];
  const cov=LM&&LM.oi&&LM.covered?Math.min(100,LM.covered/LM.oi*100):null;
- const liqRow=lmRows.length?rowv('Liq map',`<span class="ac">${fu(near('l'))}</span> / <span class="op">${fu(near('s'))}</span>`,`Long liquidations within 5% below vs short liquidations within 5% above.${bigL&&bigL[1]?` Biggest long cluster ${fu(bigL[1])} at ${fp(bigL[0])}.`:''}${bigS&&bigS[2]?` Biggest short cluster ${fu(bigS[2])} at ${fp(bigS[0])}.`:''} ${LM.source==='hyperdash'?'Every open HL position, via Hyperdash.':`From ${LM.with_liq||0} HL positions the server sees${cov!=null?', about '+cov.toFixed(0)+'% of open interest':''}.`} Drawn as amber bars behind the chart.`):'';
+ const liqRow=lmRows.length?rowv('Liq map',`<span class="ac">${fu(near('l'))}</span> / <span class="op">${fu(near('s'))}</span>`,`Long liquidations within 5% below vs short liquidations within 5% above.${bigL&&bigL[1]?` Biggest long cluster ${fu(bigL[1])} at ${fp(bigL[0])}.`:''}${bigS&&bigS[2]?` Biggest short cluster ${fu(bigS[2])} at ${fp(bigS[0])}.`:''} ${LM.source==='hyperdash'?'Every open HL position, via Hyperdash.':`From ${LM.with_liq||0} HL positions the server sees${cov!=null?', about '+cov.toFixed(0)+'% of open interest':''}.`}`):'';
  const biggest=sec('big','Largest positions',bsum,liqRow+(BG.length?
    rowv('Top 10 read',`<span class="${bAgainst?'dn':bWith?'up':'mut'}">${bAgainst?'Against you':bWith?'With you':'Split'}</span>`,`The 10 biggest ${esc(e.coin)} positions the server can see: ${B10.longs} long, ${B10.shorts} short, ${fu(B10.long_notional)} vs ${fu(B10.short_notional)}. Avg entry ${fp(B10.avg_entry_long)} long, ${fp(B10.avg_entry_short)} short.`)
    +`<div class="tpr bg th"><span></span><span>Size</span><span>Entry</span><span>Liq</span><span>uPnL</span><span>Who</span></div>`
@@ -1207,7 +1205,7 @@ function initChart(){
 }
 function themeChart(){if(!CH)return;CH.applyOptions(chartTheme());CS.applyOptions(candleTheme());AV.applyOptions({color:cssv('--ink2')});themeInd();drawPlan()}
 /* ---------- indicators: volume, daily VWAP, RSI pane, OI pane, liquidation levels ---------- */
-let VOL=null,VW=null,PR=null,RS=null,PO=null,OS=null,PC=null,CP=null,CSp=null,OIS=[],OI_KEY='',LQ=[],SYNC=false,SPOTB=[],LCV=null;
+let EMAS=[],VOL=null,VW=null,PR=null,RS=null,PO=null,OS=null,PC=null,CP=null,CSp=null,OIS=[],OI_KEY='',LQ=[],SYNC=false,SPOTB=[],LCV=null;
 const IND=()=>Object.assign({},IND_DEF,S.chart.ind||{});
 function paneOpts(){const o=chartTheme();o.layout={...o.layout,attributionLogo:false};o.timeScale={...o.timeScale,visible:false};o.rightPriceScale={...o.rightPriceScale,minimumWidth:72,scaleMargins:{top:0.15,bottom:0.08}};o.handleScroll=false;o.handleScale=false;o.crosshair={mode:0,vertLine:{visible:false,labelVisible:false},horzLine:{color:cssv('--muted'),labelBackgroundColor:cssv('--ink')}};return o}
 function initInd(){
@@ -1215,6 +1213,8 @@ function initInd(){
  CH.applyOptions({rightPriceScale:{minimumWidth:72}});
  VOL=CH.addHistogramSeries({priceScaleId:'vol',priceFormat:{type:'volume'},priceLineVisible:false,lastValueVisible:false});
  CH.priceScale('vol').applyOptions({scaleMargins:{top:0.84,bottom:0},visible:false});
+ // EMA 9 / 21 / 200 in ink tones, so blue and orange stay reserved for the plan
+ EMAS=[[9,'--ink',1,.55],[21,'--ink',1,.9],[200,'--ink2',2,.8]].map(([n,c,w,a])=>({n,c,a,s:CH.addLineSeries({color:cssv(c),lineWidth:w,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false})}));
  VW=CH.addLineSeries({color:cssv('--muted'),lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,title:'VWAP'});
  PR=LW.createChart($('#paneRsi'),{autoSize:true,...paneOpts()});
  RS=PR.addLineSeries({color:cssv('--ink'),lineWidth:1,priceLineVisible:false,lastValueVisible:true,priceFormat:{type:'price',precision:0,minMove:1}});
@@ -1224,15 +1224,12 @@ function initInd(){
  PC=LW.createChart($('#paneCvd'),{autoSize:true,...paneOpts()});
  CP=PC.addLineSeries({color:cssv('--ink2'),lineWidth:1,priceLineVisible:false,lastValueVisible:true,priceFormat:{type:'custom',formatter:v=>fu(v)}});
  CSp=PC.addLineSeries({color:cssv('--acc'),lineWidth:1,priceLineVisible:false,lastValueVisible:true,priceFormat:{type:'custom',formatter:v=>fu(v)}});
- // liquidation bars live on a canvas behind the candles
- LCV=document.createElement('canvas');LCV.id='liqCv';$('#chart').prepend(LCV);
- new ResizeObserver(()=>drawLiq()).observe($('#chart'));
- // panes and bars follow the main chart's time range
- CH.timeScale().subscribeVisibleTimeRangeChange(r=>{if(r&&!SYNC){SYNC=true;[PR,PO,PC].forEach(c=>{try{c.timeScale().setVisibleRange(r)}catch(e){}});SYNC=false}requestAnimationFrame(drawLiq)});
+ // panes follow the main chart's time range
+ CH.timeScale().subscribeVisibleTimeRangeChange(r=>{if(r&&!SYNC){SYNC=true;[PR,PO,PC].forEach(c=>{try{c.timeScale().setVisibleRange(r)}catch(e){}});SYNC=false}});
  CH.subscribeCrosshairMove(()=>{});
 }
-function themeInd(){if(!VOL)return;[PR,PO,PC].forEach(c=>c.applyOptions(paneOpts()));CP.applyOptions({color:cssv('--ink2')});CSp.applyOptions({color:cssv('--acc')});RS.applyOptions({color:cssv('--ink')});OS.applyOptions({lineColor:cssv('--ink2')});VW.applyOptions({color:cssv('--muted')});drawInd()}
-function renderIndTog(){const I=IND(),L=[['vol','Volume'],['vwap','VWAP'],['rsi','RSI'],['oi','OI'],['cvd','CVD'],['liq','Liq map']];
+function themeInd(){if(!VOL)return;EMAS.forEach(x=>x.s.applyOptions({color:alpha(cssv(x.c),x.a)}));[PR,PO,PC].forEach(c=>c.applyOptions(paneOpts()));CP.applyOptions({color:cssv('--ink2')});CSp.applyOptions({color:cssv('--acc')});RS.applyOptions({color:cssv('--ink')});OS.applyOptions({lineColor:cssv('--ink2')});VW.applyOptions({color:cssv('--muted')});drawInd()}
+function renderIndTog(){const I=IND(),L=[['ema','EMA'],['vol','Volume'],['vwap','VWAP'],['rsi','RSI'],['oi','OI'],['cvd','CVD']];
  $('#indTog').innerHTML=L.map(([k,l])=>`<label><input type="checkbox" data-ind="${k}" ${I[k]?'checked':''}> ${l}</label>`).join('');
  $('#paneRsi').hidden=!I.rsi;$('#paneOi').hidden=!I.oi;$('#paneCvd').hidden=!I.cvd;document.documentElement.style.setProperty('--panes',((I.rsi?110:0)+(I.oi?110:0)+(I.cvd?110:0))+'px')}
 const ivSec=iv=>IVMS[iv]/1000;
@@ -1265,33 +1262,11 @@ function liqLevels(bars,ois){
  const arr=[...bins.values()];
  return{long:arr.filter(x=>x.l>0&&x.p<px).sort((a,b)=>b.l-a.l).slice(0,5),short:arr.filter(x=>x.s>0&&x.p>px).sort((a,b)=>b.s-a.s).slice(0,5)};
 }
-function liqData(){
- const H=E&&E.id===curId()&&E.hlc&&E.hlc.liqmap;
- if(H&&H.levels&&H.levels.length)return{src:H.source==='hyperdash'?'Hyperdash, every HL position':'HL positions the server sees',levels:H.levels,step:H.step||null,real:true};
- if(!BARS.length)return null;const {long,short}=liqLevels(BARS,OIS);if(!long.length&&!short.length)return null;
- return{src:'estimated from OI',levels:[...long.map(x=>[x.p,x.l,0,0]),...short.map(x=>[x.p,0,x.s,0])],step:BARS.at(-1).c*0.002,real:false};
-}
-function drawLiq(){
- if(!LCV||!CS)return;const dpr=window.devicePixelRatio||1,w=LCV.clientWidth,h=LCV.clientHeight;LCV.width=w*dpr;LCV.height=h*dpr;
- const g=LCV.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
- if(!IND().liq||!BARS.length)return;const D=liqData();if(!D)return;
- let axis=72;try{axis=CH.priceScale('right').width()}catch(e){}
- const plotW=w-axis,maxLen=plotW*0.3,step=D.step||(D.levels.length>1?Math.abs(D.levels[1][0]-D.levels[0][0]):BARS.at(-1).c*0.0025);
- const rows=D.levels.map(l=>({p:l[0],l:l[1],s:l[2]})).filter(x=>x.l+x.s>0);if(!rows.length)return;
- const mx=Math.max(...rows.map(x=>x.l+x.s)),amb=cssv('--amber'),mono=cssv('--muted');
- let tsh=26;try{tsh=CH.timeScale().height()}catch(e){}const plotH=h-tsh;g.save();g.beginPath();g.rect(0,0,plotW,plotH);g.clip();
- const top=[],ys=[];for(const x of [...rows].sort((a,b)=>(b.l+b.s)-(a.l+a.s))){const y=CS.priceToCoordinate(x.p);if(y==null||y<8||y>plotH-8)continue;if(ys.every(v=>Math.abs(v-y)>16)){top.push(x);ys.push(y)}if(top.length>=3)break}
- g.font='10px "Geist Mono", monospace';g.textAlign='right';g.textBaseline='middle';
- for(const x of rows){const y=CS.priceToCoordinate(x.p);if(y==null||y<-10||y>plotH+10)continue;
-  const y1=CS.priceToCoordinate(x.p+step/2),y2=CS.priceToCoordinate(x.p-step/2),bh=Math.max(2,Math.abs((y2??y)-(y1??y))-1);
-  const len=(x.l+x.s)/mx*maxLen,ll=x.l/mx*maxLen;
-  g.globalAlpha=0.55;g.fillStyle=amb;g.fillRect(plotW-ll,y-bh/2,ll,bh);
-  g.globalAlpha=0.32;g.fillRect(plotW-len,y-bh/2,len-ll,bh);
-  if(top.includes(x)){g.globalAlpha=0.9;g.fillStyle=mono;g.fillText(fu(x.l+x.s),plotW-len-4,y)}}
- g.restore();g.globalAlpha=1;
-}
+const alpha=(hex,a)=>{const m=/^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex.trim());return m?`rgba(${parseInt(m[1],16)},${parseInt(m[2],16)},${parseInt(m[3],16)},${a})`:hex};
+function ema(vals,n){const k=2/(n+1),out=[];let e=null;vals.forEach((v,i)=>{if(i<n-1){out.push(null);return}if(e==null)e=vals.slice(0,n).reduce((a,b)=>a+b,0)/n;else e=v*k+e*(1-k);out.push(e)});return out}
 function drawInd(){
  if(!CH||!VOL)return;const I=IND(),bars=BARS;
+ EMAS.forEach(x=>{x.s.applyOptions({color:alpha(cssv(x.c),x.a)});if(!I.ema||bars.length<x.n){x.s.setData([]);return}const v=ema(bars.map(b=>b.c),x.n);x.s.setData(bars.map((b,i)=>v[i]==null?{time:b.t/1000}:{time:b.t/1000,value:v[i]}))});
  VOL.setData(I.vol?bars.map(b=>({time:b.t/1000,value:b.v,color:b.c>=b.o?'rgba(128,126,118,.28)':'rgba(128,126,118,.55)'})):[]);
  VW.setData(I.vwap&&S.chart.iv!=='1d'?sessionVwap(bars):[]);
  if(I.rsi){const r=rsiSeries(bars.map(b=>b.c));RS.setData(bars.map((b,i)=>r[i]==null?{time:b.t/1000}:{time:b.t/1000,value:r[i]}))}else RS.setData([]);
@@ -1300,14 +1275,13 @@ function drawInd(){
   if(!isEq()&&SPOTB.length){let c=0;CSp.setData(SPOTB.filter(b=>b.t>=t0).map(b=>{c+=b.d||0;return{time:b.t/1000,value:c}}))}else CSp.setData([]);
   $('#cvdLbl').innerHTML=isEq()?'Est. delta · Hyperliquid perp, from candles':SPOTB.length?'CVD · <span style="color:var(--acc)">spot</span> · <span style="color:var(--ink2)">perp</span>':'CVD · perp, no spot pair'}
  else{CP.setData([]);CSp.setData([])}
- drawLiq();
  const r=CH.timeScale().getVisibleRange();if(r)[PR,PO,PC].forEach(c=>{try{c.timeScale().setVisibleRange(r)}catch(e){}});
 }
 async function getBars(iv,n){
  if(isEq())return hlCandles(S.chart.eq,iv,n);
  const {sym}=await resolveSym(coinOf(S.chart.sym));return (await j(`${FA}/fapi/v1/klines?symbol=${sym}&interval=${iv}&limit=${n}`)).map(K);
 }
-function resetChart(){if(!CS)return;[...PL,...LQ].forEach(l=>{try{CS.removePriceLine(l)}catch(e){}});PL=[];LQ=[];BARS=[];SPOTB=[];OIS=[];OI_KEY='';CS.setData([]);AV.setData([]);if(VOL){VOL.setData([]);VW.setData([]);RS.setData([]);OS.setData([]);CP.setData([]);CSp.setData([])}drawLiq()}
+function resetChart(){if(!CS)return;[...PL,...LQ].forEach(l=>{try{CS.removePriceLine(l)}catch(e){}});PL=[];LQ=[];BARS=[];SPOTB=[];OIS=[];OI_KEY='';CS.setData([]);AV.setData([]);if(VOL){EMAS.forEach(x=>x.s.setData([]));VOL.setData([]);VW.setData([]);RS.setData([]);OS.setData([]);CP.setData([]);CSp.setData([])}}
 async function loadChart(){
  const id=curId(),iv=S.chart.iv,key=id+'|'+iv;
  if(!initChart())return;CHART_KEY=key;resetChart();$('#chartMsg').hidden=false;$('#chartMsg').textContent=id?'Loading '+curTk()+'…':'Pick a market.';
@@ -1473,7 +1447,7 @@ function onField(e){const t=e.target;if(!t.dataset||!t.dataset.b)return;let v=t.
  if(b.startsWith('catalysts.')){if(t.dataset.re&&e.type==='change'){renderCats();renderSide()}return}
  if(/^positions\.\d+\.tk$/.test(b)&&e.type==='change'){renderPositions();renderChartBar()}
  refresh();if(e.type==='change')renderSide()}
-document.addEventListener('change',e=>{const k=e.target.dataset&&e.target.dataset.ind;if(!k)return;S.chart.ind={...IND(),[k]:e.target.checked};save();renderIndTog();drawInd();if(k==='oi'&&e.target.checked)loadOI(true).then(drawInd);requestAnimationFrame(drawLiq)});
+document.addEventListener('change',e=>{const k=e.target.dataset&&e.target.dataset.ind;if(!k)return;S.chart.ind={...IND(),[k]:e.target.checked};save();renderIndTog();drawInd();if(k==='oi'&&e.target.checked)loadOI(true).then(drawInd)});
 document.addEventListener('input',e=>{if(e.target.type==='checkbox'||e.target.tagName==='SELECT')return;onField(e)});
 document.addEventListener('change',e=>{if(e.target.id==='presetSel'){const r=REG.find(x=>x.id===e.target.value);if(r){TAPE.forEach(t=>S.tape[t.k]=r.exp[t.k][0]);S.sim=null;save();renderTape();refresh();renderSide()}e.target.value='';return}
  if(e.target.id==='ioFile'){const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{importObj(JSON.parse(t));flash('#ioMsg','Imported '+f.name)}catch(er){flash('#ioMsg','Import failed: '+er.message)}});e.target.value='';return}
