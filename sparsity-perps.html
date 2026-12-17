@@ -133,6 +133,8 @@ pre.out{white-space:pre-wrap;background:var(--paper);border:1px solid var(--rule
 .arw:hover{background:var(--track)}.chip span:last-child{font-size:12px}.chip.on{border-color:var(--ink);color:var(--ink)}
 #chart{height:calc(100vh - 230px - var(--panes,0px));min-height:420px;position:relative}
 .pane{height:110px;position:relative;border-top:1px solid var(--rule)}
+#liqCv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+#chart>.tv-lightweight-charts{position:relative;z-index:1}
 .plbl{position:absolute;left:6px;top:4px;z-index:3;font:500 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);pointer-events:none}
 .ind{gap:14px;margin-top:8px;font-size:13px;color:var(--ink2)}.ind label{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
 @media(max-width:700px){#chart{height:420px;min-height:0}}
@@ -181,8 +183,9 @@ details.sec summary::-webkit-details-marker{display:none}
       <div id="chart"><div class="cmsg" id="chartMsg">Loading chart…</div></div>
       <div class="pane" id="paneRsi" hidden><span class="plbl">RSI 14</span></div>
       <div class="pane" id="paneOi" hidden><span class="plbl" id="oiLbl">Open interest</span></div>
+      <div class="pane" id="paneCvd" hidden><span class="plbl" id="cvdLbl">CVD</span></div>
       <div class="row ind" id="indTog"></div>
-      <div class="leg" style="margin-top:10px"><span><i class="sw" style="background:var(--acc)"></i>Entry and targets</span><span><i class="sw" style="background:var(--opp)"></i>Stop</span><span><i class="sw" style="background:var(--ink2)"></i>AVWAP</span><span><i class="sw" style="background:var(--muted);opacity:.5"></i>Other levels</span><span><i class="sw" style="background:var(--amber)"></i>Liquidation levels</span><span class="m mut" id="chartSrc" style="margin-left:auto"></span></div>
+      <div class="leg" style="margin-top:10px"><span><i class="sw" style="background:var(--acc)"></i>Entry and targets</span><span><i class="sw" style="background:var(--opp)"></i>Stop</span><span><i class="sw" style="background:var(--ink2)"></i>AVWAP</span><span><i class="sw" style="background:var(--muted);opacity:.5"></i>Other levels</span><span><i class="sw" style="background:var(--amber);opacity:.6"></i>Liquidation map</span><span class="m mut" id="chartSrc" style="margin-left:auto"></span></div>
     </div>
     <aside class="card side" id="side" aria-live="polite"></aside>
   </div>
@@ -378,12 +381,12 @@ const DEF={v:2,theme:'light',tab:'trade',
   crypto:[['COINBASE:BTCUSD','Bitcoin','BTC'],['COINBASE:ETHUSD','Ethereum','ETH'],['BINANCE:ENAUSDT','Ethena','ENA']]
  },
  sel:'CME_MINI:NQ1!',
- chart:{sym:'BTC',iv:'4h',levels:true,ind:{vol:true,vwap:true,rsi:true,oi:true,liq:true},quick:['BTC','ETH','SOL','HYPE','ZEC'],cls:'crypto',eq:''},
+ chart:{sym:'BTC',iv:'4h',levels:true,ind:{vol:true,vwap:true,rsi:true,oi:true,cvd:true,liq:true},quick:['BTC','ETH','SOL','HYPE','ZEC'],cls:'crypto',eq:''},
  engine:{side:'long',horizon:'swing',account:10000,risk_pct:1,thesis:'',narrMode:'auto',catalyst:'',upcoming:'',unlocks:'',sentiment:'',regional:'',regimeChange:false},
  ui:{checks:true,plan:true,narrative:false,fund:false,hl:false,big:false,context:false}
 };
 const NESTED=['readings','tape','engine','watch','chart','feed','ui'];
-const IND_DEF={vol:true,vwap:true,rsi:true,oi:true,liq:true};
+const IND_DEF={vol:true,vwap:true,rsi:true,oi:true,cvd:true,liq:true};
 function merge(base,r){for(const k in r){if(!(k in base))continue;if(NESTED.includes(k)&&r[k]&&typeof r[k]==='object'&&!Array.isArray(r[k]))base[k]=Object.assign(base[k],r[k]);else base[k]=r[k]}base.v=2;return base}
 function load(){try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&r.v===2)return merge(clone(DEF),r)}catch(e){}
  try{const r=JSON.parse(localStorage.getItem(KEY1));if(r&&r.v===1){const s=merge(clone(DEF),r);s.tab='trade';if(r.engine&&r.engine.coin)s.chart.sym=r.engine.coin;if(r.feedUrl)s.feed.url=r.feedUrl;return s}}catch(e){}
@@ -965,6 +968,9 @@ function engineText(e,c,vd){
   ...(e.cls==='equity'&&e.ses?[`Session: ${e.ses.label}, perp ${pct(e.prem*100,2)} vs oracle`]:[]),
   ...(e.fund&&e.fund.ratios?[`Fundamentals: MC ${fu(e.fund.mcap)}, FDV ${fu(e.fund.fdv)}, TVL ${fu(e.fund.tvl||e.fund.chain_tvl)}, fees ${e.fund.ratios.fees_annual?fu(e.fund.ratios.fees_annual)+'/yr':'n/a'}, P/S ${isNum(e.fund.ratios.p_rev)?e.fund.ratios.p_rev.toFixed(1)+'x':'n/a'}`]:[]),
   ...(e.hlc&&e.hlc.largest_agg10&&(e.hlc.largest_agg10.longs+e.hlc.largest_agg10.shorts)?[`Largest positions (top 10): ${nf(e.hlc.largest_agg10.long_pct,0)}% long, ${e.hlc.largest_agg10.longs}L/${e.hlc.largest_agg10.shorts}S, ${fu(e.hlc.largest_agg10.long_notional)} vs ${fu(e.hlc.largest_agg10.short_notional)}, avg entry L ${fp(e.hlc.largest_agg10.avg_entry_long)} S ${fp(e.hlc.largest_agg10.avg_entry_short)}`]:[]),
+  ...(()=>{const LM=e.hlc&&e.hlc.liqmap,R=LM&&LM.levels||[];if(!R.length)return[];const L5=R.filter(l=>l[0]<e.px&&l[0]>e.px*.95).reduce((a,l)=>a+l[1],0),S5=R.filter(l=>l[0]>e.px&&l[0]<e.px*1.05).reduce((a,l)=>a+l[2],0);
+   const bS=[...R].filter(l=>l[0]>e.px).sort((a,b)=>b[2]-a[2])[0],bL=[...R].filter(l=>l[0]<e.px).sort((a,b)=>b[1]-a[1])[0];
+   return[`Liq map (HL, ±5%): ${fu(L5)} longs below, ${fu(S5)} shorts above${bS&&bS[2]?`, biggest short cluster ${fu(bS[2])} at ${fp(bS[0])}`:''}${bL&&bL[1]?`, biggest long cluster ${fu(bL[1])} at ${fp(bL[0])}`:''}`]})(),
   '',`Context for a ${e.side}`,...vd.wd.map(w=>`${w.k}: ${w.l.toLowerCase()}, ${w.why}`));
  const nc=nextCatalyst();if(nc)lines.push(`Next catalyst: ${nc.title}, ${new Date(nc.when).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}`);
  if(p){lines.push('','Plan',`Entry: ${fp(p.entry)} (${p.cl.map(x=>x.n).join(' + ')})`,`Stop: ${fp(p.stop)} (0.5 ATR beyond cluster)`,
@@ -1123,12 +1129,16 @@ function renderSideInner(){
  const BG=Hc&&Hc.largest||[],B10=Hc&&Hc.largest_agg10,bh=B10?B10.longs+B10.shorts:0;
  const bsum=bh?`<span class="${B10.long_pct>=50?'ac':'op'}">${nf(B10.long_pct,0)}% long</span><b>${fu(B10.long_notional+B10.short_notional)}</b>`:'<span class="mut">-</span>';
  const bLean=bh?B10.long_pct:null,bAgainst=isNum(bLean)&&(long?bLean<35:bLean>65),bWith=isNum(bLean)&&(long?bLean>65:bLean<35);
- const biggest=sec('big','Largest positions',bsum,BG.length?
+ const LM=Hc&&Hc.liqmap,lmRows=LM&&LM.levels||[],near=(side)=>lmRows.filter(l=>side==='l'?(l[0]<e.px&&l[0]>e.px*0.95):(l[0]>e.px&&l[0]<e.px*1.05)).reduce((a,l)=>a+(side==='l'?l[1]:l[2]),0);
+ const bigL=[...lmRows].filter(l=>l[0]<e.px).sort((a,b)=>b[1]-a[1])[0],bigS=[...lmRows].filter(l=>l[0]>e.px).sort((a,b)=>b[2]-a[2])[0];
+ const cov=LM&&LM.oi&&LM.covered?Math.min(100,LM.covered/LM.oi*100):null;
+ const liqRow=lmRows.length?rowv('Liq map',`<span class="ac">${fu(near('l'))}</span> / <span class="op">${fu(near('s'))}</span>`,`Long liquidations within 5% below vs short liquidations within 5% above.${bigL&&bigL[1]?` Biggest long cluster ${fu(bigL[1])} at ${fp(bigL[0])}.`:''}${bigS&&bigS[2]?` Biggest short cluster ${fu(bigS[2])} at ${fp(bigS[0])}.`:''} ${LM.source==='hyperdash'?'Every open HL position, via Hyperdash.':`From ${LM.with_liq||0} HL positions the server sees${cov!=null?', about '+cov.toFixed(0)+'% of open interest':''}.`} Drawn as amber bars behind the chart.`):'';
+ const biggest=sec('big','Largest positions',bsum,liqRow+(BG.length?
    rowv('Top 10 read',`<span class="${bAgainst?'dn':bWith?'up':'mut'}">${bAgainst?'Against you':bWith?'With you':'Split'}</span>`,`The 10 biggest ${esc(e.coin)} positions the server can see: ${B10.longs} long, ${B10.shorts} short, ${fu(B10.long_notional)} vs ${fu(B10.short_notional)}. Avg entry ${fp(B10.avg_entry_long)} long, ${fp(B10.avg_entry_short)} short.`)
    +`<div class="tpr bg th"><span></span><span>Size</span><span>Entry</span><span>Liq</span><span>uPnL</span><span>Who</span></div>`
    +BG.slice(0,12).map(t=>`<div class="tpr bg" title="${esc(t.addr)}${t.name?' · '+esc(t.name):''}"><span class="${t.side==='long'?'ac':'op'}">${t.side==='long'?'L':'S'}</span><span>${fu(t.notional)}</span><span>${fp(t.entry)}</span><span class="mut">${t.liq?fp(t.liq):'-'}</span><span class="${sign(t.upnl)}">${fu(t.upnl)}</span><span class="mut">${t.tag==='whale'?'whale':t.tag==='top 30d'?'top 30d':isNum(t.coin_pnl)?(t.coin_pnl>=0?'+':'')+fu(t.coin_pnl):'active'}</span></div>`).join('')
-   +`<p class="note" style="margin:8px 0 0">From the 200 biggest HL accounts, the top 150 by 30d PnL and every wallet seen trading ${esc(e.coin)}. Hover a row for the wallet. Who: whale, top 30d trader, or their realized PnL on ${esc(e.coin)}.</p>`
-  :`<p class="note">${Hc?'No large positions found yet. The first scan of the biggest HL accounts takes a couple of minutes.':'Start sparsity_feed.py to see the biggest positions.'}</p>`);
+   +`<p class="note" style="margin:8px 0 0">From the 600 biggest HL accounts, the top 150 by 30d PnL and every wallet seen trading ${esc(e.coin)}. Hover a row for the wallet. Who: whale, top 30d trader, or their realized PnL on ${esc(e.coin)}.</p>`
+  :`<p class="note">${Hc?'No large positions found yet. The first scan of the biggest HL accounts takes a couple of minutes.':'Start sparsity_feed.py to see the biggest positions.'}</p>`));
  // context
  const tw=vd.wd.filter(w=>w.l==='Tailwind').length,hw=vd.hw.length;
  const nc=nextCatalyst();
@@ -1197,7 +1207,7 @@ function initChart(){
 }
 function themeChart(){if(!CH)return;CH.applyOptions(chartTheme());CS.applyOptions(candleTheme());AV.applyOptions({color:cssv('--ink2')});themeInd();drawPlan()}
 /* ---------- indicators: volume, daily VWAP, RSI pane, OI pane, liquidation levels ---------- */
-let VOL=null,VW=null,PR=null,RS=null,PO=null,OS=null,OIS=[],OI_KEY='',LQ=[],SYNC=false;
+let VOL=null,VW=null,PR=null,RS=null,PO=null,OS=null,PC=null,CP=null,CSp=null,OIS=[],OI_KEY='',LQ=[],SYNC=false,SPOTB=[],LCV=null;
 const IND=()=>Object.assign({},IND_DEF,S.chart.ind||{});
 function paneOpts(){const o=chartTheme();o.layout={...o.layout,attributionLogo:false};o.timeScale={...o.timeScale,visible:false};o.rightPriceScale={...o.rightPriceScale,minimumWidth:72,scaleMargins:{top:0.15,bottom:0.08}};o.handleScroll=false;o.handleScale=false;o.crosshair={mode:0,vertLine:{visible:false,labelVisible:false},horzLine:{color:cssv('--muted'),labelBackgroundColor:cssv('--ink')}};return o}
 function initInd(){
@@ -1211,13 +1221,20 @@ function initInd(){
  [70,30].forEach(v=>RS.createPriceLine({price:v,color:cssv('--rule'),lineWidth:1,lineStyle:2,axisLabelVisible:false}));
  PO=LW.createChart($('#paneOi'),{autoSize:true,...paneOpts()});
  OS=PO.addAreaSeries({lineColor:cssv('--ink2'),topColor:'rgba(128,126,118,.18)',bottomColor:'rgba(128,126,118,0)',lineWidth:1,priceLineVisible:false,lastValueVisible:true,priceFormat:{type:'custom',formatter:v=>fu(v)}});
- // panes follow the main chart's time range
- CH.timeScale().subscribeVisibleTimeRangeChange(r=>{if(!r||SYNC)return;SYNC=true;[PR,PO].forEach(c=>{try{c.timeScale().setVisibleRange(r)}catch(e){}});SYNC=false});
+ PC=LW.createChart($('#paneCvd'),{autoSize:true,...paneOpts()});
+ CP=PC.addLineSeries({color:cssv('--ink2'),lineWidth:1,priceLineVisible:false,lastValueVisible:true,priceFormat:{type:'custom',formatter:v=>fu(v)}});
+ CSp=PC.addLineSeries({color:cssv('--acc'),lineWidth:1,priceLineVisible:false,lastValueVisible:true,priceFormat:{type:'custom',formatter:v=>fu(v)}});
+ // liquidation bars live on a canvas behind the candles
+ LCV=document.createElement('canvas');LCV.id='liqCv';$('#chart').prepend(LCV);
+ new ResizeObserver(()=>drawLiq()).observe($('#chart'));
+ // panes and bars follow the main chart's time range
+ CH.timeScale().subscribeVisibleTimeRangeChange(r=>{if(r&&!SYNC){SYNC=true;[PR,PO,PC].forEach(c=>{try{c.timeScale().setVisibleRange(r)}catch(e){}});SYNC=false}requestAnimationFrame(drawLiq)});
+ CH.subscribeCrosshairMove(()=>{});
 }
-function themeInd(){if(!VOL)return;[PR,PO].forEach(c=>c.applyOptions(paneOpts()));RS.applyOptions({color:cssv('--ink')});OS.applyOptions({lineColor:cssv('--ink2')});VW.applyOptions({color:cssv('--muted')});drawInd()}
-function renderIndTog(){const I=IND(),L=[['vol','Volume'],['vwap','VWAP'],['rsi','RSI'],['oi','OI'],['liq','Liq levels']];
+function themeInd(){if(!VOL)return;[PR,PO,PC].forEach(c=>c.applyOptions(paneOpts()));CP.applyOptions({color:cssv('--ink2')});CSp.applyOptions({color:cssv('--acc')});RS.applyOptions({color:cssv('--ink')});OS.applyOptions({lineColor:cssv('--ink2')});VW.applyOptions({color:cssv('--muted')});drawInd()}
+function renderIndTog(){const I=IND(),L=[['vol','Volume'],['vwap','VWAP'],['rsi','RSI'],['oi','OI'],['cvd','CVD'],['liq','Liq map']];
  $('#indTog').innerHTML=L.map(([k,l])=>`<label><input type="checkbox" data-ind="${k}" ${I[k]?'checked':''}> ${l}</label>`).join('');
- $('#paneRsi').hidden=!I.rsi;$('#paneOi').hidden=!I.oi;document.documentElement.style.setProperty('--panes',((I.rsi?110:0)+(I.oi?110:0))+'px')}
+ $('#paneRsi').hidden=!I.rsi;$('#paneOi').hidden=!I.oi;$('#paneCvd').hidden=!I.cvd;document.documentElement.style.setProperty('--panes',((I.rsi?110:0)+(I.oi?110:0)+(I.cvd?110:0))+'px')}
 const ivSec=iv=>IVMS[iv]/1000;
 function sessionVwap(bars){const out=[];let day=-1,pv=0,vv=0;for(const b of bars){const d=Math.floor(b.t/864e5);if(d!==day){day=d;pv=0;vv=0}pv+=(b.h+b.l+b.c)/3*b.v;vv+=b.v;out.push({time:b.t/1000,value:vv?pv/vv:b.c})}return out}
 async function loadOI(force){
@@ -1248,23 +1265,49 @@ function liqLevels(bars,ois){
  const arr=[...bins.values()];
  return{long:arr.filter(x=>x.l>0&&x.p<px).sort((a,b)=>b.l-a.l).slice(0,5),short:arr.filter(x=>x.s>0&&x.p>px).sort((a,b)=>b.s-a.s).slice(0,5)};
 }
+function liqData(){
+ const H=E&&E.id===curId()&&E.hlc&&E.hlc.liqmap;
+ if(H&&H.levels&&H.levels.length)return{src:H.source==='hyperdash'?'Hyperdash, every HL position':'HL positions the server sees',levels:H.levels,step:H.step||null,real:true};
+ if(!BARS.length)return null;const {long,short}=liqLevels(BARS,OIS);if(!long.length&&!short.length)return null;
+ return{src:'estimated from OI',levels:[...long.map(x=>[x.p,x.l,0,0]),...short.map(x=>[x.p,0,x.s,0])],step:BARS.at(-1).c*0.002,real:false};
+}
+function drawLiq(){
+ if(!LCV||!CS)return;const dpr=window.devicePixelRatio||1,w=LCV.clientWidth,h=LCV.clientHeight;LCV.width=w*dpr;LCV.height=h*dpr;
+ const g=LCV.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+ if(!IND().liq||!BARS.length)return;const D=liqData();if(!D)return;
+ let axis=72;try{axis=CH.priceScale('right').width()}catch(e){}
+ const plotW=w-axis,maxLen=plotW*0.3,step=D.step||(D.levels.length>1?Math.abs(D.levels[1][0]-D.levels[0][0]):BARS.at(-1).c*0.0025);
+ const rows=D.levels.map(l=>({p:l[0],l:l[1],s:l[2]})).filter(x=>x.l+x.s>0);if(!rows.length)return;
+ const mx=Math.max(...rows.map(x=>x.l+x.s)),amb=cssv('--amber'),mono=cssv('--muted');
+ let tsh=26;try{tsh=CH.timeScale().height()}catch(e){}const plotH=h-tsh;g.save();g.beginPath();g.rect(0,0,plotW,plotH);g.clip();
+ const top=[],ys=[];for(const x of [...rows].sort((a,b)=>(b.l+b.s)-(a.l+a.s))){const y=CS.priceToCoordinate(x.p);if(y==null||y<8||y>plotH-8)continue;if(ys.every(v=>Math.abs(v-y)>16)){top.push(x);ys.push(y)}if(top.length>=3)break}
+ g.font='10px "Geist Mono", monospace';g.textAlign='right';g.textBaseline='middle';
+ for(const x of rows){const y=CS.priceToCoordinate(x.p);if(y==null||y<-10||y>plotH+10)continue;
+  const y1=CS.priceToCoordinate(x.p+step/2),y2=CS.priceToCoordinate(x.p-step/2),bh=Math.max(2,Math.abs((y2??y)-(y1??y))-1);
+  const len=(x.l+x.s)/mx*maxLen,ll=x.l/mx*maxLen;
+  g.globalAlpha=0.55;g.fillStyle=amb;g.fillRect(plotW-ll,y-bh/2,ll,bh);
+  g.globalAlpha=0.32;g.fillRect(plotW-len,y-bh/2,len-ll,bh);
+  if(top.includes(x)){g.globalAlpha=0.9;g.fillStyle=mono;g.fillText(fu(x.l+x.s),plotW-len-4,y)}}
+ g.restore();g.globalAlpha=1;
+}
 function drawInd(){
  if(!CH||!VOL)return;const I=IND(),bars=BARS;
  VOL.setData(I.vol?bars.map(b=>({time:b.t/1000,value:b.v,color:b.c>=b.o?'rgba(128,126,118,.28)':'rgba(128,126,118,.55)'})):[]);
  VW.setData(I.vwap&&S.chart.iv!=='1d'?sessionVwap(bars):[]);
  if(I.rsi){const r=rsiSeries(bars.map(b=>b.c));RS.setData(bars.map((b,i)=>r[i]==null?{time:b.t/1000}:{time:b.t/1000,value:r[i]}))}else RS.setData([]);
  if(I.oi){const t0=bars.length?bars[0].t:0;OS.setData(OIS.filter(o=>o.t>=t0).map(o=>({time:Math.floor(o.t/1000),value:o.v})))}else OS.setData([]);
- LQ.forEach(l=>{try{CS.removePriceLine(l)}catch(e){}});LQ=[];
- if(I.liq&&bars.length){const amb=cssv('--amber'),{long,short}=liqLevels(bars,OIS),all=[...long.map(x=>({p:x.p,v:x.l,t:'Long liq'})),...short.map(x=>({p:x.p,v:x.s,t:'Short liq'}))],mx=Math.max(1,...all.map(x=>x.v));
-  all.sort((a,b)=>b.v-a.v).forEach((x,i)=>LQ.push(CS.createPriceLine({price:x.p,color:amb,lineWidth:x.v>mx*.6?3:x.v>mx*.3?2:1,lineStyle:0,axisLabelVisible:i<4,title:i<4?`${x.t} ${fu(x.v)}`:''})));
-  const big=E&&E.id===curId()&&E.hlc&&E.hlc.largest||[];big.slice(0,6).forEach(t=>{if(isNum(t.liq)&&t.liq>0)LQ.push(CS.createPriceLine({price:t.liq,color:amb,lineWidth:1,lineStyle:1,axisLabelVisible:false,title:`HL liq ${t.side==='long'?'L':'S'} ${fu(t.notional)}`}))})}
- const r=CH.timeScale().getVisibleRange();if(r)[PR,PO].forEach(c=>{try{c.timeScale().setVisibleRange(r)}catch(e){}});
+ if(I.cvd){const t0=bars.length?bars[0].t:0;let a=0;CP.setData(bars.map(b=>{a+=b.d||0;return{time:b.t/1000,value:a}}));
+  if(!isEq()&&SPOTB.length){let c=0;CSp.setData(SPOTB.filter(b=>b.t>=t0).map(b=>{c+=b.d||0;return{time:b.t/1000,value:c}}))}else CSp.setData([]);
+  $('#cvdLbl').innerHTML=isEq()?'Est. delta · Hyperliquid perp, from candles':SPOTB.length?'CVD · <span style="color:var(--acc)">spot</span> · <span style="color:var(--ink2)">perp</span>':'CVD · perp, no spot pair'}
+ else{CP.setData([]);CSp.setData([])}
+ drawLiq();
+ const r=CH.timeScale().getVisibleRange();if(r)[PR,PO,PC].forEach(c=>{try{c.timeScale().setVisibleRange(r)}catch(e){}});
 }
 async function getBars(iv,n){
  if(isEq())return hlCandles(S.chart.eq,iv,n);
  const {sym}=await resolveSym(coinOf(S.chart.sym));return (await j(`${FA}/fapi/v1/klines?symbol=${sym}&interval=${iv}&limit=${n}`)).map(K);
 }
-function resetChart(){if(!CS)return;[...PL,...LQ].forEach(l=>{try{CS.removePriceLine(l)}catch(e){}});PL=[];LQ=[];BARS=[];OIS=[];OI_KEY='';CS.setData([]);AV.setData([]);if(VOL){VOL.setData([]);VW.setData([]);RS.setData([]);OS.setData([])}}
+function resetChart(){if(!CS)return;[...PL,...LQ].forEach(l=>{try{CS.removePriceLine(l)}catch(e){}});PL=[];LQ=[];BARS=[];SPOTB=[];OIS=[];OI_KEY='';CS.setData([]);AV.setData([]);if(VOL){VOL.setData([]);VW.setData([]);RS.setData([]);OS.setData([]);CP.setData([]);CSp.setData([])}drawLiq()}
 async function loadChart(){
  const id=curId(),iv=S.chart.iv,key=id+'|'+iv;
  if(!initChart())return;CHART_KEY=key;resetChart();$('#chartMsg').hidden=false;$('#chartMsg').textContent=id?'Loading '+curTk()+'…':'Pick a market.';
@@ -1275,13 +1318,15 @@ async function loadChart(){
   CS.setData(BARS.map(b=>({time:b.t/1000,open:b.o,high:b.h,low:b.l,close:b.c})));
   CH.priceScale('right').applyOptions({autoScale:true});
   CH.timeScale().setVisibleLogicalRange({from:BARS.length-160,to:BARS.length+8});
-  drawInd();loadOI().then(()=>{if(CHART_KEY===key)drawInd()});
+  SPOTB=[];drawInd();loadOI().then(()=>{if(CHART_KEY===key)drawInd()});
+  if(!isEq())j(`${SP}/api/v3/klines?symbol=${coinOf(S.chart.sym)}USDT&interval=${iv}&limit=1000`).then(a=>{if(CHART_KEY===key){SPOTB=a.map(K);drawInd()}}).catch(()=>{});
   $('#chartMsg').hidden=true;$('#chartSrc').textContent=isEq()?`${id} · Hyperliquid HIP-3 · ${iv}`:`${(await resolveSym(coinOf(S.chart.sym))).sym} · Binance USD-M · ${iv}`;drawPlan();
   POLL=setInterval(pollBar,10000);
  }catch(e){if(CHART_KEY!==key)return;CS.setData([]);AV.setData([]);$('#chartMsg').hidden=false;$('#chartMsg').textContent=e.message+' Open the page from your server or the local feed for live data.'}
 }
 async function pollBar(){if(document.hidden||S.tab!=='trade')return;const id=curId(),key=id+'|'+S.chart.iv;try{const nb=await getBars(S.chart.iv,2);if(CHART_KEY!==key)return;
  nb.forEach(b=>{const last=BARS.at(-1);if(last&&b.t===last.t)BARS[BARS.length-1]=b;else if(!last||b.t>last.t)BARS.push(b);CS.update({time:b.t/1000,open:b.o,high:b.h,low:b.l,close:b.c})});
+ if(!isEq()&&SPOTB.length){j(`${SP}/api/v3/klines?symbol=${coinOf(S.chart.sym)}USDT&interval=${S.chart.iv}&limit=2`).then(a=>{a.map(K).forEach(b=>{const l=SPOTB.at(-1);if(l&&b.t===l.t)SPOTB[SPOTB.length-1]=b;else if(!l||b.t>l.t)SPOTB.push(b)})}).catch(()=>{})}
  if(!pollBar.n||++pollBar.n%30===0){pollBar.n=1;loadOI(true).then(()=>{if(CHART_KEY===key)drawInd()})}else drawInd();
  const px=BARS.at(-1).c,sp=$('#sidePx');if(sp&&E&&E.id===id&&E.chg24!=null)sp.innerHTML=fp(px)+' · <span class="'+sign(E.chg24)+'">'+pct(E.chg24*100)+'</span> 24h'}catch(e){}}
 function drawPlan(){try{drawPlanInner()}catch(err){console.error(err)}}
@@ -1428,7 +1473,7 @@ function onField(e){const t=e.target;if(!t.dataset||!t.dataset.b)return;let v=t.
  if(b.startsWith('catalysts.')){if(t.dataset.re&&e.type==='change'){renderCats();renderSide()}return}
  if(/^positions\.\d+\.tk$/.test(b)&&e.type==='change'){renderPositions();renderChartBar()}
  refresh();if(e.type==='change')renderSide()}
-document.addEventListener('change',e=>{const k=e.target.dataset&&e.target.dataset.ind;if(!k)return;S.chart.ind={...IND(),[k]:e.target.checked};save();renderIndTog();drawInd();if(k==='oi'&&e.target.checked)loadOI(true).then(drawInd)});
+document.addEventListener('change',e=>{const k=e.target.dataset&&e.target.dataset.ind;if(!k)return;S.chart.ind={...IND(),[k]:e.target.checked};save();renderIndTog();drawInd();if(k==='oi'&&e.target.checked)loadOI(true).then(drawInd);requestAnimationFrame(drawLiq)});
 document.addEventListener('input',e=>{if(e.target.type==='checkbox'||e.target.tagName==='SELECT')return;onField(e)});
 document.addEventListener('change',e=>{if(e.target.id==='presetSel'){const r=REG.find(x=>x.id===e.target.value);if(r){TAPE.forEach(t=>S.tape[t.k]=r.exp[t.k][0]);S.sim=null;save();renderTape();refresh();renderSide()}e.target.value='';return}
  if(e.target.id==='ioFile'){const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{importObj(JSON.parse(t));flash('#ioMsg','Imported '+f.name)}catch(er){flash('#ioMsg','Import failed: '+er.message)}});e.target.value='';return}

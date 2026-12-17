@@ -348,7 +348,7 @@ def pick_cohort(rows, n):
     return out[:n]
 
 
-WHALES = int(os.environ.get("SPARSITY_WHALES", "200"))
+WHALES = int(os.environ.get("SPARSITY_WHALES", "600"))
 
 
 def pick_whales(rows, n, skip):
@@ -681,7 +681,7 @@ def asset_scan(coin):
     tape = TAPE.get(coin, {})
     cands = [a for a, _ in sorted(tape.items(), key=lambda x: -x[1][0])[:120]]
     cands += [p["addr"] for p in HLSNAP["positions"] if p["coin"] == coin]
-    cands = list(dict.fromkeys(a.lower() for a in cands))[:160]
+    cands = list(dict.fromkeys(a.lower() for a in cands))[:220]
     if not cands:
         ASSET[coin] = {"status": "collecting", "at": time.time(), "seen": 0}
         return
@@ -738,7 +738,7 @@ def asset_scan(coin):
     ASSET[coin] = {"status": "live", "at": time.time(), "coin": coin, "seen": len(tape), "checked": len(cands),
                    "scored": len(scored), "top_n": len(top), "top_agg": a_top, "worst_agg": a_worst, "all_agg": a_all,
                    "top": top[:12], "biggest": sorted(holders, key=lambda t: -t["notional"])[:8],
-                   "holders_all": sorted(holders, key=lambda t: -t["notional"])[:60]}
+                   "holders_all": sorted(holders, key=lambda t: -t["notional"])}
 
 
 def _safe(fn, *a):
@@ -752,7 +752,7 @@ def asset_loop():
     while True:
         for coin in watched():
             age = time.time() - ASSET.get(coin, {}).get("at", 0)
-            if age > 120 or ASSET.get(coin, {}).get("status") != "live":
+            if age > 180 or ASSET.get(coin, {}).get("status") != "live":
                 _safe(asset_scan, coin)
         time.sleep(5)
 
@@ -774,6 +774,72 @@ def largest(coin, n=15):
     keep = ("addr", "name", "side", "notional", "size", "entry", "liq", "upnl", "lev", "tag", "coin_pnl",
             "pnl_30d", "account")
     return [{k: r.get(k) for k in keep} for r in top], agg(top[:10]), agg(top)
+
+
+# ---------- liquidation map ----------
+# Real liquidation prices of every position the feed can see in this coin: the biggest accounts,
+# the top PnL wallets and everyone caught trading it. With HYPERDASH_API_KEY set, the full exact
+# ladder of every open position comes from Hyperdash instead.
+def oi_now(coin):
+    pts = OIH.get(coin) or []
+    return pts[-1][1] if pts else None
+
+
+def hyperdash_levels(coin):
+    key = os.environ.get("HYPERDASH_API_KEY")
+    if not key:
+        return None
+    base = os.environ.get("HYPERDASH_BASE", "https://data.hyperdash.com").rstrip("/")
+
+    def f():
+        req = urllib.request.Request("%s/v1/markets/%s/liquidation-levels" % (base, urllib.parse.quote(coin)),
+                                     headers=dict(UA, Authorization="Bearer " + key, **{"x-api-key": key}))
+        with urllib.request.urlopen(req, timeout=20) as r:
+            d = json.loads(r.read())
+        rows = d.get("levels") or d.get("buckets") or d.get("data") or d if isinstance(d, (dict, list)) else []
+        if isinstance(rows, dict):
+            rows = rows.get("levels") or rows.get("buckets") or []
+        out = []
+        for b in rows:
+            px = b.get("price") or b.get("px") or b.get("priceLevel") or b.get("bucket")
+            lo = b.get("long_notional") or b.get("longNotional") or b.get("long") or 0
+            sh = b.get("short_notional") or b.get("shortNotional") or b.get("short") or 0
+            n = (b.get("long_count") or b.get("longCount") or 0) + (b.get("short_count") or b.get("shortCount") or 0)
+            try:
+                out.append([float(px), float(lo), float(sh), int(n)])
+            except (TypeError, ValueError):
+                continue
+        return out
+    try:
+        return cached("hd:liq:" + coin, 60, f)
+    except Exception:
+        return None
+
+
+def liqmap(coin):
+    hd = hyperdash_levels(coin)
+    if hd:
+        return {"source": "hyperdash", "levels": sorted(hd), "wallets": None,
+                "covered": sum(l[1] + l[2] for l in hd), "oi": oi_now(coin)}
+    seen = {}
+    for p in HLSNAP["positions"]:
+        if p["coin"] == coin:
+            seen[p["addr"].lower()] = p
+    for t in (ASSET.get(coin) or {}).get("holders_all", []):
+        seen[t["addr"].lower()] = t  # the asset scan is the fresher read
+    pos = [p for p in seen.values() if p.get("liq") and p.get("notional")]
+    if not pos:
+        return {"source": "positions", "levels": [], "wallets": len(seen), "covered": 0, "oi": oi_now(coin)}
+    ref = sorted(p["entry"] for p in pos if p.get("entry"))[len(pos) // 2] if any(p.get("entry") for p in pos) else pos[0]["liq"]
+    step = ref * 0.0025
+    bins = {}
+    for p in pos:
+        k = round(p["liq"] / step)
+        b = bins.setdefault(k, [k * step, 0.0, 0.0, 0])
+        b[1 if p["side"] == "long" else 2] += p["notional"]
+        b[3] += 1
+    return {"source": "positions", "levels": sorted(bins.values()), "step": step, "wallets": len(seen),
+            "with_liq": len(pos), "covered": sum(p["notional"] for p in pos), "oi": oi_now(coin)}
 
 
 def hl_coin(coin):
@@ -1300,6 +1366,7 @@ class H(BaseHTTPRequestHandler):
                 watch(coin)
                 out = hl_coin(coin)
                 A = ASSET.get(coin)
+                out["liqmap"] = liqmap(coin)
                 out["asset"] = {k: v for k, v in A.items() if k != "holders_all"} if A else \
                     {"status": "collecting", "seen": len(TAPE.get(coin, {}))}
                 return self._send(200, out)

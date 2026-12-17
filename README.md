@@ -42,6 +42,17 @@ sudo systemctl restart sparsity
 
 Each coin, side and horizon is researched at most once per 30 minutes (`SPARSITY_LLM_TTL`).
 
+## Liquidation map
+
+Without extra keys the map uses the real liquidation prices of every HL position the server can see
+(600 biggest accounts, top 150 by 30d PnL, everyone caught trading the coin). For the full exact ladder
+of every open position, add a Hyperdash Data API key to `/etc/sparsity/env`:
+
+```
+HYPERDASH_API_KEY=...
+# HYPERDASH_BASE=https://data.hyperdash.com   (change if Hyperdash documents another host)
+```
+
 ## Useful commands on the server
 
 ```
