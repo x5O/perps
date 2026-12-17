@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Pulls the latest version from GitHub and installs it. Runs every 5 minutes via
-# sparsity-update.timer every 30 seconds, or by hand: sudo /opt/sparsity/update.sh
+# Pulls the latest version from GitHub and installs it. Runs every 30 seconds via
+# sparsity-update.timer, or by hand: sudo /opt/sparsity/update.sh
 set -eu
 # one run at a time: the timer and a manual run must not fetch at once
 exec 9>/run/sparsity-update.lock
