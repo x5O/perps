@@ -4,7 +4,7 @@
 #   No domain: uses <ip>.sslip.io, which points at the server's IP, so HTTPS still works.
 #   RESET_PASSWORD=1 sudo bash install.sh   makes a new password.
 #   SEC_UA="Your Name you@mail.com" bash install.sh   identifies you to SEC EDGAR (equity fundamentals).
-# Run from a git clone of the repo and it also sets up auto-updates from GitHub every 5 minutes.
+# Run from a git clone of the repo and it also sets up auto-updates from GitHub every 30 seconds.
 set -euo pipefail
 
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo."; exit 1; }
@@ -72,11 +72,12 @@ ExecStart=$APP/update.sh
 UNIT
   cat > /etc/systemd/system/sparsity-update.timer <<UNIT
 [Unit]
-Description=Check GitHub for Sparsity Perps updates every 5 minutes
+Description=Check GitHub for Sparsity Perps updates every 30 seconds
 
 [Timer]
-OnBootSec=2min
-OnUnitActiveSec=5min
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target
@@ -156,7 +157,7 @@ systemctl enable --now sparsity >/dev/null
 systemctl restart sparsity
 if [ "${AUTOUPDATE:-0}" = "1" ]; then
   systemctl enable --now sparsity-update.timer >/dev/null
-  echo "Auto-update: on, checks GitHub every 5 minutes"
+  echo "Auto-update: on, checks GitHub every 30 seconds"
 fi
 caddy validate --config /etc/caddy/Caddyfile >/dev/null
 systemctl enable caddy >/dev/null

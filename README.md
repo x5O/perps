@@ -8,7 +8,7 @@ perp engine (positioning, structure, flow, narrative), fundamentals, HL top trad
 | `sparsity-perps.html` | The whole page |
 | `sparsity_feed.py` | Feed server: macro, headlines, fundamentals, HL cohort scan, exchange relay. Serves the page at `/` |
 | `install.sh` | Server install: service, HTTPS (Caddy), password, auto-update |
-| `update.sh` | Pulls this repo and installs it. Runs every 5 minutes on the server |
+| `update.sh` | Pulls this repo and installs it. Runs every 30 seconds on the server |
 
 ## Server setup (once)
 
@@ -24,7 +24,7 @@ perp engine (positioning, structure, flow, narrative), fundamentals, HL top trad
    `git clone` asks for a username (your GitHub name) and a password (paste the token).
    `install.sh` asks for the token once more and keeps it for the auto-updates.
 
-After that, anything pushed to `main` is live within 5 minutes. A change to `sparsity-perps.html`
+After that, anything pushed to `main` is live within 30 seconds. A change to `sparsity-perps.html`
 only needs a page refresh; a change to `sparsity_feed.py` restarts the feed by itself.
 
 ## Useful commands on the server
