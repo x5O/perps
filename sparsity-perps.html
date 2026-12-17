@@ -9,8 +9,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{--paper:#efeee9;--card:#f7f6f2;--ink:#2b2b2b;--ink2:#56554f;--muted:#85837b;--rule:#dcdad2;--track:#e5e3db;--acc:#0055ff;--acc-s:#6f98ff;--opp:#d9401f;--opp-s:#ff8f6b;--amber:#ffb000;--up:#1d7a45;--down:#c2361a;--warn:#9a6400;--e:cubic-bezier(.22,1,.36,1);--mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;color-scheme:light}
-:root[data-theme=dark]{--paper:#0f0f0e;--card:#171715;--ink:#ebeae4;--ink2:#b9b7af;--muted:#807e76;--rule:#2b2b28;--track:#242421;--acc:#2459f0;--acc-s:#5b83ff;--opp:#e0703e;--opp-s:#f29a72;--up:#4cc27f;--down:#ff7a5c;--warn:#e0a43a;color-scheme:dark}
+:root{--ema9:#e0a100;--ema21:#1c9c8c;--ema200:#7c4dff;--paper:#efeee9;--card:#f7f6f2;--ink:#2b2b2b;--ink2:#56554f;--muted:#85837b;--rule:#dcdad2;--track:#e5e3db;--acc:#0055ff;--acc-s:#6f98ff;--opp:#d9401f;--opp-s:#ff8f6b;--amber:#ffb000;--up:#1d7a45;--down:#c2361a;--warn:#9a6400;--e:cubic-bezier(.22,1,.36,1);--mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;color-scheme:light}
+:root[data-theme=dark]{--ema9:#ffc233;--ema21:#3cc9b6;--ema200:#a98bff;--paper:#0f0f0e;--card:#171715;--ink:#ebeae4;--ink2:#b9b7af;--muted:#807e76;--rule:#2b2b28;--track:#242421;--acc:#2459f0;--acc-s:#5b83ff;--opp:#e0703e;--opp-s:#f29a72;--up:#4cc27f;--down:#ff7a5c;--warn:#e0a43a;color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:72px}
 body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 "Space Grotesk",system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
@@ -134,7 +134,8 @@ pre.out{white-space:pre-wrap;background:var(--paper);border:1px solid var(--rule
 #chart{height:calc(100vh - 230px - var(--panes,0px));min-height:420px;position:relative}
 .pane{height:110px;position:relative;border-top:1px solid var(--rule)}
 .plbl{position:absolute;left:6px;top:4px;z-index:3;font:500 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);pointer-events:none}
-.ind{gap:14px;margin-top:8px;font-size:13px;color:var(--ink2)}.ind label{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.ind{gap:14px;margin-top:8px;font-size:13px;color:var(--ink2)}.cust{margin-top:8px}.cust summary{cursor:pointer;list-style:none}.cust summary::-webkit-details-marker{display:none}.cust summary::before{content:'+ '}.cust[open] summary::before{content:'− '}
+.lay-group{display:flex;gap:12px;flex-wrap:wrap;align-items:center;width:100%}.lay-group b{font:500 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);min-width:56px}.ind label{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
 @media(max-width:700px){#chart{height:420px;min-height:0}}
 .cmsg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--ink2);pointer-events:none;z-index:3}
 .side{position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:auto;padding:20px}
@@ -176,20 +177,20 @@ details.sec summary::-webkit-details-marker{display:none}
         <div id="clsSeg"></div><input class="symin" id="symIn" aria-label="Ticker" autocomplete="off" spellcheck="false" placeholder="COIN">
         <div class="chipwrap"><button class="arw" data-a="chipscroll" data-v="-1" aria-label="Scroll markets left">‹</button><div id="chips"></div><button class="arw" data-a="chipscroll" data-v="1" aria-label="Scroll markets right">›</button></div>
         <div style="margin-left:auto" id="ivSeg"></div>
-        <label class="row note" style="gap:6px"><input type="checkbox" id="lvTog" data-b="chart.levels"> Levels</label>
       </div>
       <div id="chart"><div class="cmsg" id="chartMsg">Loading chart…</div></div>
       <div class="pane" id="paneRsi" hidden><span class="plbl">RSI 14</span></div>
       <div class="pane" id="paneOi" hidden><span class="plbl" id="oiLbl">Open interest</span></div>
       <div class="pane" id="paneCvd" hidden><span class="plbl" id="cvdLbl">CVD</span></div>
       <div class="row ind" id="indTog"></div>
-      <div class="leg" style="margin-top:10px"><span><i class="sw" style="background:var(--acc)"></i>Entry and targets</span><span><i class="sw" style="background:var(--opp)"></i>Stop</span><span><i class="sw" style="background:var(--ink2)"></i>AVWAP</span><span><i class="sw" style="background:var(--muted);opacity:.5"></i>Other levels</span><span><i class="sw" style="background:var(--ink)"></i>EMA 9 · 21 · 200</span><span class="m mut" id="chartSrc" style="margin-left:auto"></span></div>
+      <details class="cust"><summary class="note">Customize panel and cards</summary><div class="row ind" id="layTog"></div></details>
+      <div class="leg" style="margin-top:10px"><span><i class="sw" style="background:var(--acc)"></i>Entry and targets</span><span><i class="sw" style="background:var(--opp)"></i>Stop</span><span class="m mut" id="chartSrc" style="margin-left:auto"></span></div>
     </div>
     <aside class="card side" id="side" aria-live="polite"></aside>
   </div>
   <div id="tradeMore"></div>
   <div class="g2">
-    <div class="card">
+    <div class="card" id="cardSizing">
       <div class="ch"><div><h2>Sizing and notes</h2><p>Account and risk set the size. The narrative mode decides whether the feed or you call the narrative.</p></div></div>
       <div class="g2" style="gap:12px">
         <label class="f"><span class="lbl">Account $</span><input id="e-acc" type="number" data-b="engine.account" inputmode="decimal"></label>
@@ -199,7 +200,7 @@ details.sec summary::-webkit-details-marker{display:none}
       <div class="f" style="margin-top:12px"><span class="lbl">Narrative call</span><div id="e-narr"></div></div>
       <label class="row" style="gap:8px;margin-top:12px"><input type="checkbox" id="e-rc" data-b="engine.regimeChange"> <span>Regime change narrative. Extend targets to 90d extremes and round numbers.</span></label>
     </div>
-    <div class="card">
+    <div class="card" id="cardCt">
       <div class="ch"><div><h2>Your CT read</h2><p>The feed reads headlines, not X. What you type here overrides the auto rows in the Narrative section.</p></div></div>
       <label class="f"><span class="lbl">Live narrative or catalyst</span><input id="e-cat" data-b="engine.catalyst"></label>
       <label class="f" style="margin-top:12px"><span class="lbl">Unlocks or VC sell pressure</span><input id="e-unl" data-b="engine.unlocks"></label>
@@ -379,12 +380,12 @@ const DEF={v:2,theme:'light',tab:'trade',
   crypto:[['COINBASE:BTCUSD','Bitcoin','BTC'],['COINBASE:ETHUSD','Ethereum','ETH'],['BINANCE:ENAUSDT','Ethena','ENA']]
  },
  sel:'CME_MINI:NQ1!',
- chart:{sym:'BTC',iv:'4h',levels:true,ind:{ema:true,vol:true,vwap:true,rsi:true,oi:true,cvd:true},quick:['BTC','ETH','SOL','HYPE','ZEC'],cls:'crypto',eq:''},
+ chart:{sym:'BTC',iv:'4h',levels:true,ind:{},quick:['BTC','ETH','SOL','HYPE','ZEC'],cls:'crypto',eq:''},
  engine:{side:'long',horizon:'swing',account:10000,risk_pct:1,thesis:'',narrMode:'auto',catalyst:'',upcoming:'',unlocks:'',sentiment:'',regional:'',regimeChange:false},
  ui:{checks:true,plan:true,narrative:false,fund:false,hl:false,big:false,context:false}
 };
 const NESTED=['readings','tape','engine','watch','chart','feed','ui'];
-const IND_DEF={ema:true,vol:true,vwap:true,rsi:true,oi:true,cvd:true};
+const IND_DEF={plan:true,lvls:true,big:true,avwap:true,ema9:true,ema21:true,ema200:true,vwap:true,vol:true,rsi:true,oi:true,cvd:true};
 function merge(base,r){for(const k in r){if(!(k in base))continue;if(NESTED.includes(k)&&r[k]&&typeof r[k]==='object'&&!Array.isArray(r[k]))base[k]=Object.assign(base[k],r[k]);else base[k]=r[k]}base.v=2;return base}
 function load(){try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&r.v===2)return merge(clone(DEF),r)}catch(e){}
  try{const r=JSON.parse(localStorage.getItem(KEY1));if(r&&r.v===1){const s=merge(clone(DEF),r);s.tab='trade';if(r.engine&&r.engine.coin)s.chart.sym=r.engine.coin;if(r.feedUrl)s.feed.url=r.feedUrl;return s}}catch(e){}
@@ -1147,7 +1148,7 @@ function renderSideInner(){
  el.innerHTML=head+`<div class="${e.loading?'dim':''}">
   <div class="vd"><div class="pill"><span class="dot ${e.score===3?'ok':e.score===2?'acc':'bad'}"></span>Score ${e.score}/3 · ${H.name} ${e.side}</div>
   <h2>${esc(vd.v)}.</h2>${vd.nx?`<p>${esc(vd.nx)}</p>`:''}</div>
-  ${checks}${plan}${narrative}${fundamentalsSec}${biggest}${context}
+  ${[['checks',checks],['plan',plan],['narrative',narrative],['fund',fundamentalsSec],['big',biggest],['context',context]].filter(x=>shown('sec',x[0])).map(x=>x[1]).join('')}
   <div class="row" style="margin-top:16px;gap:8px"><button class="btn p s" data-a="run">Refresh</button><button class="btn s" data-a="copy" data-t="eTxt">Copy read</button><button class="btn s" data-a="toPos">Add to positions</button></div>
   <p class="note" id="eMsg" style="margin:8px 0 0"></p>
   <p class="src">${esc(e.sym)} · ${new Date(e.at).toLocaleTimeString()}${e.loading?' · updating':''}</p>
@@ -1162,7 +1163,7 @@ function renderTradeMoreInner(){
  const hl=(h,cls)=>`<div class="hl"><span class="dot ${h.tag>0?'acc':h.tag<0?'opp':''}"></span><div><a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a><div class="note m">${esc(h.source||'')}${h.ts?' · '+new Date(h.ts*1000).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):''}</div></div></div>`;
  const grp=(t,arr)=>arr&&arr.length?`<div class="lbl" style="margin:14px 0 2px">${t}</div>${arr.slice(0,4).map(hl).join('')}`:'';
  o.innerHTML=`<div class="stack"><div class="g2">
-  <div class="card"><div class="ch"><div><h2>Positioning and flow</h2></div></div><dl class="kv">
+  <div class="card" ${shown('card','flow')?'':'hidden'}><div class="ch"><div><h2>Positioning and flow</h2></div></div><dl class="kv">
    <dt>Funding</dt><dd>${(e.f8*100).toFixed(4)}% ${e.cls==='equity'?'Hyperliquid':'Binance'}${e.hl?` · ${(e.hl.f8*100).toFixed(4)}% HL`:''}</dd>
    <dt>OI</dt><dd>${fu(e.oiNow)} · ${H.oiCL} ${pct(e.oiChg!=null?e.oiChg*100:null,1)}</dd>
    <dt>OI regime</dt><dd>${esc(e.oiReg)}</dd>
@@ -1174,7 +1175,7 @@ function renderTradeMoreInner(){
    ${e.cls==='equity'?'':`<dt>CB premium</dt><dd>${e.cbp!=null?`<span class="${sign(e.cbp)}">${pct(e.cbp,3)}</span> BTC`:'-'}</dd>`}
    <dt>ATR ${H.atrL}</dt><dd>${fp(e.A)}</dd>
   </dl></div>
-  <div class="card"><div class="ch"><div><h2>Order book</h2><p>Bid share across ${e.books.map(b=>b.name).join(', ')||'no books'}. Blue bids, orange asks.</p></div></div>
+  <div class="card" ${shown('card','book')?'':'hidden'}><div class="ch"><div><h2>Order book</h2><p>Bid share across ${e.books.map(b=>b.name).join(', ')||'no books'}. Blue bids, orange asks.</p></div></div>
    <div class="stack">${H.bands.map(b=>{const s=e.share[b];return `<div><div class="row" style="justify-content:space-between"><span class="lbl">±${b*100}%</span><span class="m">${s.v!=null?(s.v*100).toFixed(0)+'% bid':'-'}${s.full?'':' · rough'}</span></div><div class="bar" style="margin-top:5px"><i style="width:${(s.v||0)*100}%;background:var(--acc)"></i><i style="width:${s.v!=null?(1-s.v)*100:0}%;background:var(--opp)"></i></div></div>`}).join('')}</div>
    <div class="lbl" style="margin:18px 0 6px">Walls · x local</div>
    ${e.walls.slice(0,6).map(w=>`<div class="row m" style="justify-content:space-between;border-bottom:1px solid var(--rule);padding:6px 0;font-size:13px"><span style="color:${w.side==='bid'?'var(--acc)':'var(--opp)'}">${w.side} ${fp(w.price)}</span><span>${fu(w.usd)}</span><span class="${w.x>=3?'':'mut'}">x${w.x.toFixed(1)}</span><span class="mut">${esc(w.book)}</span></div>`).join('')||'<p class="note">No walls above noise.</p>'}
@@ -1182,10 +1183,10 @@ function renderTradeMoreInner(){
   </div></div>
   ${isEq()?eqTable():''}
   <div class="g2">
-   <div class="card"><div class="ch"><div><h2>Headlines behind the read</h2><p>Blue helps risk, orange hurts it. Scored by keywords, so read the ones that matter.</p></div></div>
+   <div class="card" ${shown('card','heads')?'':'hidden'}><div class="ch"><div><h2>Headlines behind the read</h2><p>Blue helps risk, orange hurts it. Scored by keywords, so read the ones that matter.</p></div></div>
     ${N||e.narr?grp(e.coin+' narrative',e.narr&&e.narr.headlines)+grp('Geopolitics',N&&N.geo&&N.geo.headlines)+grp('Equities',N&&N.equity&&N.equity.headlines)+grp('Central banks and rates',N&&N.macro&&N.macro.headlines):'<p class="note">Start the local feed to pull headlines. See the Data tab.</p>'}
    </div>
-   <div class="card"><div class="ch"><div><h2>Telegram read</h2></div><button class="btn s" data-a="copy" data-t="eTxt">Copy</button></div><pre class="out" id="eTxt">${esc(txt)}</pre>
+   <div class="card" ${shown('card','tg')?'':'hidden'}><div class="ch"><div><h2>Telegram read</h2></div><button class="btn s" data-a="copy" data-t="eTxt">Copy</button></div><pre class="out" id="eTxt">${esc(txt)}</pre>
     <p class="src">Source: Binance USD-M ${esc(e.sym)}, Binance spot, Hyperliquid, Coinbase${FEED.status==='live'?', local feed':''} · ${new Date(e.at).toLocaleTimeString()}</p></div>
   </div></div>`;
 }
@@ -1206,7 +1207,7 @@ function initChart(){
 function themeChart(){if(!CH)return;CH.applyOptions(chartTheme());CS.applyOptions(candleTheme());AV.applyOptions({color:cssv('--ink2')});themeInd();drawPlan()}
 /* ---------- indicators: volume, daily VWAP, RSI pane, OI pane, liquidation levels ---------- */
 let EMAS=[],VOL=null,VW=null,PR=null,RS=null,PO=null,OS=null,PC=null,CP=null,CSp=null,OIS=[],OI_KEY='',LQ=[],SYNC=false,SPOTB=[],LCV=null;
-const IND=()=>Object.assign({},IND_DEF,S.chart.ind||{});
+const IND=()=>{const o=Object.assign({},IND_DEF,S.chart.ind||{});if(S.chart.ind&&S.chart.ind.ema===false){o.ema9=o.ema21=o.ema200=false}if(S.chart.levels===false&&!('lvls' in (S.chart.ind||{})))o.lvls=false;return o};
 function paneOpts(){const o=chartTheme();o.layout={...o.layout,attributionLogo:false};o.timeScale={...o.timeScale,visible:false};o.rightPriceScale={...o.rightPriceScale,minimumWidth:72,scaleMargins:{top:0.15,bottom:0.08}};o.handleScroll=false;o.handleScale=false;o.crosshair={mode:0,vertLine:{visible:false,labelVisible:false},horzLine:{color:cssv('--muted'),labelBackgroundColor:cssv('--ink')}};return o}
 function initInd(){
  if(VOL||!CH)return;const LW=window.LightweightCharts;
@@ -1214,7 +1215,7 @@ function initInd(){
  VOL=CH.addHistogramSeries({priceScaleId:'vol',priceFormat:{type:'volume'},priceLineVisible:false,lastValueVisible:false});
  CH.priceScale('vol').applyOptions({scaleMargins:{top:0.84,bottom:0},visible:false});
  // EMA 9 / 21 / 200 in ink tones, so blue and orange stay reserved for the plan
- EMAS=[[9,'--ink',1,.55],[21,'--ink',1,.9],[200,'--ink2',2,.8]].map(([n,c,w,a])=>({n,c,a,s:CH.addLineSeries({color:cssv(c),lineWidth:w,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false})}));
+ EMAS=[[9,'--ema9',1,1],[21,'--ema21',1,1],[200,'--ema200',2,.9]].map(([n,c,w,a])=>({n,c,a,s:CH.addLineSeries({color:cssv(c),lineWidth:w,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false})}));
  VW=CH.addLineSeries({color:cssv('--muted'),lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,title:'VWAP'});
  PR=LW.createChart($('#paneRsi'),{autoSize:true,...paneOpts()});
  RS=PR.addLineSeries({color:cssv('--ink'),lineWidth:1,priceLineVisible:false,lastValueVisible:true,priceFormat:{type:'price',precision:0,minMove:1}});
@@ -1229,8 +1230,15 @@ function initInd(){
  CH.subscribeCrosshairMove(()=>{});
 }
 function themeInd(){if(!VOL)return;EMAS.forEach(x=>x.s.applyOptions({color:alpha(cssv(x.c),x.a)}));[PR,PO,PC].forEach(c=>c.applyOptions(paneOpts()));CP.applyOptions({color:cssv('--ink2')});CSp.applyOptions({color:cssv('--acc')});RS.applyOptions({color:cssv('--ink')});OS.applyOptions({lineColor:cssv('--ink2')});VW.applyOptions({color:cssv('--muted')});drawInd()}
-function renderIndTog(){const I=IND(),L=[['ema','EMA'],['vol','Volume'],['vwap','VWAP'],['rsi','RSI'],['oi','OI'],['cvd','CVD']];
- $('#indTog').innerHTML=L.map(([k,l])=>`<label><input type="checkbox" data-ind="${k}" ${I[k]?'checked':''}> ${l}</label>`).join('');
+const SECS=[['checks','Checks'],['plan','Plan'],['narrative','Narrative'],['fund','Fundamentals'],['big','Largest positions'],['context','Context']];
+const CARDS=[['flow','Positioning and flow'],['book','Order book'],['heads','Headlines'],['tg','Telegram read'],['sizing','Sizing and notes'],['ct','Your CT read']];
+const shown=(grp,k)=>!((S.ui&&S.ui.hide&&S.ui.hide[grp+':'+k])===true);
+function renderLayTog(){const g=(grp,title,arr)=>`<div class="lay-group"><b>${title}</b>${arr.map(([k,l])=>`<label><input type="checkbox" data-lay="${grp}:${k}" ${shown(grp,k)?'checked':''}> ${l}</label>`).join('')}</div>`;
+ $('#layTog').innerHTML=g('sec','Panel',SECS)+g('card','Cards',CARDS);
+ $('#cardSizing').hidden=!shown('card','sizing');$('#cardCt').hidden=!shown('card','ct');
+ const gp=$('#cardSizing').parentElement;gp.hidden=$('#cardSizing').hidden&&$('#cardCt').hidden}
+function renderIndTog(){renderLayTog();const I=IND(),L=[['plan','Plan','var(--acc)'],['lvls','Levels','var(--muted)'],['big','Big entries','var(--muted)'],['avwap','AVWAP','var(--ink2)'],['ema9','EMA 9','var(--ema9)'],['ema21','EMA 21','var(--ema21)'],['ema200','EMA 200','var(--ema200)'],['vwap','VWAP','var(--muted)'],['vol','Volume'],['rsi','RSI'],['oi','OI'],['cvd','CVD']];
+ $('#indTog').innerHTML=L.map(([k,l,c])=>`<label><input type="checkbox" data-ind="${k}" ${I[k]?'checked':''}>${c?`<i class="sw" style="background:${c};margin:0"></i>`:''}${l}</label>`).join('');
  $('#paneRsi').hidden=!I.rsi;$('#paneOi').hidden=!I.oi;$('#paneCvd').hidden=!I.cvd;document.documentElement.style.setProperty('--panes',((I.rsi?110:0)+(I.oi?110:0)+(I.cvd?110:0))+'px')}
 const ivSec=iv=>IVMS[iv]/1000;
 function sessionVwap(bars){const out=[];let day=-1,pv=0,vv=0;for(const b of bars){const d=Math.floor(b.t/864e5);if(d!==day){day=d;pv=0;vv=0}pv+=(b.h+b.l+b.c)/3*b.v;vv+=b.v;out.push({time:b.t/1000,value:vv?pv/vv:b.c})}return out}
@@ -1266,7 +1274,7 @@ const alpha=(hex,a)=>{const m=/^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(h
 function ema(vals,n){const k=2/(n+1),out=[];let e=null;vals.forEach((v,i)=>{if(i<n-1){out.push(null);return}if(e==null)e=vals.slice(0,n).reduce((a,b)=>a+b,0)/n;else e=v*k+e*(1-k);out.push(e)});return out}
 function drawInd(){
  if(!CH||!VOL)return;const I=IND(),bars=BARS;
- EMAS.forEach(x=>{x.s.applyOptions({color:alpha(cssv(x.c),x.a)});if(!I.ema||bars.length<x.n){x.s.setData([]);return}const v=ema(bars.map(b=>b.c),x.n);x.s.setData(bars.map((b,i)=>v[i]==null?{time:b.t/1000}:{time:b.t/1000,value:v[i]}))});
+ EMAS.forEach(x=>{x.s.applyOptions({color:alpha(cssv(x.c),x.a)});if(!I['ema'+x.n]||bars.length<x.n){x.s.setData([]);return}const v=ema(bars.map(b=>b.c),x.n);x.s.setData(bars.map((b,i)=>v[i]==null?{time:b.t/1000}:{time:b.t/1000,value:v[i]}))});
  VOL.setData(I.vol?bars.map(b=>({time:b.t/1000,value:b.v,color:b.c>=b.o?'rgba(128,126,118,.28)':'rgba(128,126,118,.55)'})):[]);
  VW.setData(I.vwap&&S.chart.iv!=='1d'?sessionVwap(bars):[]);
  if(I.rsi){const r=rsiSeries(bars.map(b=>b.c));RS.setData(bars.map((b,i)=>r[i]==null?{time:b.t/1000}:{time:b.t/1000,value:r[i]}))}else RS.setData([]);
@@ -1309,17 +1317,17 @@ function drawPlanInner(){
  const e=E;if(!e||e.err||e.score===undefined||e.id!==curId()||!BARS.length){AV.setData([]);return}
  const acc=cssv('--acc'),opp=cssv('--opp'),mut=cssv('--muted');
  const line=(price,color,title,style=0,width=1,label=true)=>PL.push(CS.createPriceLine({price,color,lineWidth:width,lineStyle:style,axisLabelVisible:label,title}));
- const p=e.plan;
- if(S.chart.levels){const used=new Set(p?[...p.cl,...p.T].map(x=>x.p):[]);
+ const p=e.plan,I=IND();
+ if(I.lvls){const used=new Set(p?[...p.cl,...p.T].map(x=>x.p):[]);
   e.levels.filter(l=>!used.has(l.p)&&l.k!=='avwap').sort((a,b)=>Math.abs(a.p-e.px)-Math.abs(b.p-e.px)).slice(0,14).forEach(l=>line(l.p,mut+'99',l.k==='round'?'':l.n,1,1,false))}
- const At=e.hlc&&e.hlc.largest_agg10;if(S.chart.levels&&At&&(At.longs+At.shorts)){if(isNum(At.avg_entry_long))line(At.avg_entry_long,mut+'cc','Big longs avg',2,1,false);if(isNum(At.avg_entry_short))line(At.avg_entry_short,mut+'cc','Big shorts avg',2,1,false)}
- if(p){line(p.entry,acc,'Entry',0,2);line(p.stop,opp,'Stop',0,2);p.T.forEach((t,i)=>line(t.p,acc,`T${i+1} ${t.rr.toFixed(1)}R`,2,1))}
+ const At=e.hlc&&e.hlc.largest_agg10;if(I.big&&At&&(At.longs+At.shorts)){if(isNum(At.avg_entry_long))line(At.avg_entry_long,mut+'cc','Big longs avg',2,1,false);if(isNum(At.avg_entry_short))line(At.avg_entry_short,mut+'cc','Big shorts avg',2,1,false)}
+ if(p&&I.plan){line(p.entry,acc,'Entry',0,2);line(p.stop,opp,'Stop',0,2);p.T.forEach((t,i)=>line(t.p,acc,`T${i+1} ${t.rr.toFixed(1)}R`,2,1))}
  // AVWAP from anchor over chart bars
- const from=BARS.findIndex(b=>b.t>=e.anchorT);
+ const from=I.avwap?BARS.findIndex(b=>b.t>=e.anchorT):-1;
  if(from>=0){let pv=0,vv=0;AV.setData(BARS.slice(from).map(b=>{pv+=(b.h+b.l+b.c)/3*b.v;vv+=b.v;return{time:b.t/1000,value:vv?pv/vv:b.c}}))}else AV.setData([]);
 }
 function renderChartBar(){
- $('#symIn').value=curTk();$('#symIn').placeholder=isEq()?'TSLA':'COIN';$('#lvTog').checked=!!S.chart.levels;
+ $('#symIn').value=curTk();$('#symIn').placeholder=isEq()?'TSLA':'COIN';
  $('#clsSeg').innerHTML=seg([['crypto','Crypto'],['equity','Equities']],S.chart.cls,'cls');
  let chips;const sl=$('#chips').scrollLeft,prevKey=$('#chips').dataset.k;
  const chip=(v,label,id,c,title)=>`<button class="chip ${id===curId()?'on':''}" data-a="pick" data-v="${esc(v)}" title="${esc(title||label)}">${logo(id)}${esc(label)}<span class="${isNum(c)?sign(c):'mut'}" id="chg-${esc(id).replace(/[^A-Za-z0-9]/g,'_')}">${isNum(c)?pct(c,1):''}</span></button>`;
@@ -1447,7 +1455,7 @@ function onField(e){const t=e.target;if(!t.dataset||!t.dataset.b)return;let v=t.
  if(b.startsWith('catalysts.')){if(t.dataset.re&&e.type==='change'){renderCats();renderSide()}return}
  if(/^positions\.\d+\.tk$/.test(b)&&e.type==='change'){renderPositions();renderChartBar()}
  refresh();if(e.type==='change')renderSide()}
-document.addEventListener('change',e=>{const k=e.target.dataset&&e.target.dataset.ind;if(!k)return;S.chart.ind={...IND(),[k]:e.target.checked};save();renderIndTog();drawInd();if(k==='oi'&&e.target.checked)loadOI(true).then(drawInd)});
+document.addEventListener('change',e=>{const lk=e.target.dataset&&e.target.dataset.lay;if(lk){S.ui=S.ui||{};S.ui.hide={...(S.ui.hide||{}),[lk]:!e.target.checked};save();renderLayTog();renderSide();renderTradeMore();return}const k=e.target.dataset&&e.target.dataset.ind;if(!k)return;S.chart.ind={...IND(),[k]:e.target.checked};delete S.chart.ind.ema;save();renderIndTog();drawInd();drawPlan();if(k==='oi'&&e.target.checked)loadOI(true).then(drawInd)});
 document.addEventListener('input',e=>{if(e.target.type==='checkbox'||e.target.tagName==='SELECT')return;onField(e)});
 document.addEventListener('change',e=>{if(e.target.id==='presetSel'){const r=REG.find(x=>x.id===e.target.value);if(r){TAPE.forEach(t=>S.tape[t.k]=r.exp[t.k][0]);S.sim=null;save();renderTape();refresh();renderSide()}e.target.value='';return}
  if(e.target.id==='ioFile'){const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{importObj(JSON.parse(t));flash('#ioMsg','Imported '+f.name)}catch(er){flash('#ioMsg','Import failed: '+er.message)}});e.target.value='';return}
