@@ -153,6 +153,8 @@ details.sec summary::-webkit-details-marker{display:none}
 .rd{grid-column:1/-1;font-size:13px;color:var(--ink2);line-height:1.45}
 .seg-wrap{margin:2px 0 8px}.seg-wrap .seg button{padding:6px 9px;font-size:12px;min-height:30px}
 .side .hl{font-size:13px;padding:6px 0}
+.nsum{margin:0 0 8px;font-size:14px;line-height:1.55;color:var(--ink)}
+.tpr.bg{grid-template-columns:14px 1fr 1fr 1fr 1fr 1fr}
 .tpr.th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .tpr{display:grid;grid-template-columns:14px 22px 1.1fr 1fr 1fr 1fr;gap:6px;font:12px/1.9 var(--mono);font-variant-numeric:tabular-nums;border-top:1px solid var(--track)}
 .sr{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:4px 10px;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--rule);font-size:14px}
@@ -372,7 +374,7 @@ const DEF={v:2,theme:'light',tab:'trade',
  sel:'CME_MINI:NQ1!',
  chart:{sym:'BTC',iv:'4h',levels:true,quick:['BTC','ETH','SOL','HYPE','ZEC'],cls:'crypto',eq:''},
  engine:{side:'long',horizon:'swing',account:10000,risk_pct:1,thesis:'',narrMode:'auto',catalyst:'',upcoming:'',unlocks:'',sentiment:'',regional:'',regimeChange:false},
- ui:{checks:true,plan:true,narrative:false,fund:false,hl:false,context:false}
+ ui:{checks:true,plan:true,narrative:false,fund:false,hl:false,big:false,context:false}
 };
 const NESTED=['readings','tape','engine','watch','chart','feed','ui'];
 function merge(base,r){for(const k in r){if(!(k in base))continue;if(NESTED.includes(k)&&r[k]&&typeof r[k]==='object'&&!Array.isArray(r[k]))base[k]=Object.assign(base[k],r[k]);else base[k]=r[k]}base.v=2;return base}
@@ -424,34 +426,61 @@ function posStatus(p,c){
 
 /* ---------- headwinds and tailwinds ---------- */
 let FEED={status:'off',macro:null,at:null,err:''};
+/* Headwinds and tailwinds per horizon.
+   Swing: the regime, rate and dollar levels, funding flows and headlines over days, events within 3 days.
+   Scalp: what moves price in the next hours: today's moves in NQ, yields, dollar and VIX, the US session,
+   headlines from the last 6 hours, events within 2 hours. */
 function winds(side,hz){
- const c=ctx(),R=S.readings,N=FEED.macro&&FEED.macro.news,L=side!=='short',out=[],sc=(hz||S.engine.horizon)==='scalp',rw=sc?0.5:1;
+ const c=ctx(),R=S.readings,N=FEED.macro&&FEED.macro.news,L=side!=='short',out=[],sc=(hz||S.engine.horizon)==='scalp';
  const lab=v=>v>=0.5?['Tailwind','up','acc']:v<=-0.5?['Headwind','dn','opp']:['Neutral','mut',''];
  const push=(k,raw,why,known=true)=>{const v=L?raw:-raw;const [l,cls,dot]=known?lab(v):['Unknown','mut',''];out.push({k,v,l,cls,dot,why:why.filter(Boolean).join('. ')||'Nothing notable'})};
- // macro
- {let m=0,w=[];if(c.reg){m+=(c.reg.bias==='bull'?1:-1)*rw;w.push((c.sim?'Simulated ':'')+c.reg.name+' regime'+(sc?', half weight on a scalp':''))}else w.push('Mixed tape, '+c.best.r.name+' leads '+c.best.n+'/7');
-  if(c.br.length){m-=1;w.push(c.br.map(x=>x.rule.asset).join(', ')+' breached')}
-  if(isNum(R.us10y)&&R.us10y>=4.8&&R.us10y<5){m-=0.5;w.push('10Y '+R.us10y+'% near the 5% choke')}
-  if(isNum(R.dxy_chg_pct)){if(R.dxy_chg_pct>0.3){m-=0.5;w.push('Dollar bid '+pct(R.dxy_chg_pct))}else if(R.dxy_chg_pct<-0.3){m+=0.5;w.push('Dollar soft '+pct(R.dxy_chg_pct))}}
-  if(N&&N.macro&&isNum(N.macro.score)&&N.macro.tagged){m+=N.macro.score*0.5;if(Math.abs(N.macro.score)>=0.3)w.push('Central bank headlines '+(N.macro.score>0?'dovish':'hawkish'))}
-  if(E&&isNum(E.cbp)){if(E.cbp<-0.05){m-=0.5;w.push('Coinbase premium '+pct(E.cbp,3)+', US selling')}else if(E.cbp>0.05){m+=0.5;w.push('Coinbase premium '+pct(E.cbp,3)+', US bid')}}
-  push('Macro',m,w)}
- // equities
- {let e=0,w=[],known=isNum(R.nq_chg_pct)||isNum(R.vix);
-  if(isNum(R.nq_chg_pct)){const q=+R.nq_chg_pct;e+=q<=-2?-2:q<-0.5?-1:q>0.3?1:0;w.push('NQ '+pct(q))}
-  if(isNum(R.vix)){const v=+R.vix;e+=v<18?0.5:v>=28?-1.5:v>=22?-0.75:0;w.push('VIX '+v)}
-  if(N&&N.equity&&isNum(N.equity.score)&&N.equity.tagged){e+=N.equity.score;if(Math.abs(N.equity.score)>=0.3)w.push('Earnings and stock headlines lean '+(N.equity.score>0?'positive':'negative'))}
-  push('Equities',e,w,known)}
- // geopolitics
- {let g=0,w=[],known=!!(N&&N.geo&&isNum(N.geo.score));
-  if(known){g+=N.geo.score*(sc?1:1.5);const top=N.geo.headlines&&N.geo.headlines.find(h=>h.tag);if(top)w.push(top.title.replace(/ - [^-]+$/,''))}
-  if(isNum(R.oil_chg_pct)&&R.oil_chg_pct>2.5){g-=0.75;w.push('Oil '+pct(R.oil_chg_pct)+', supply risk feeds yields');known=true}
-  if(!known)w.push('Start the feed to score geopolitical headlines');
-  push('Geopolitics',g,w,known)}
- // event risk
+ const recent=(grp,hrs)=>{const hs=(N&&N[grp]&&N[grp].headlines||[]).filter(h=>h.tag&&h.ts&&Date.now()/1000-h.ts<hrs*3600);return{n:hs.length,score:hs.length?sum(hs.map(h=>h.tag))/hs.length:0,top:hs[0]}};
+ const clean=t=>t.replace(/ - [^-]+$/,'');
+ const ses=usSession();
+ if(!sc){
+  // ---- swing: regime and levels
+  {let m=0,w=[];if(c.reg){m+=c.reg.bias==='bull'?1:-1;w.push((c.sim?'Simulated ':'')+c.reg.name+' regime')}else w.push('Mixed tape, '+c.best.r.name+' leads '+c.best.n+'/7');
+   if(c.br.length){m-=1;w.push(c.br.map(x=>x.rule.asset).join(', ')+' breached')}
+   if(isNum(R.us10y)){if(R.us10y>=4.8&&R.us10y<5){m-=0.5;w.push('10Y '+R.us10y+'% grinding toward the 5% choke')}else if(R.us10y<4.2){m+=0.25;w.push('10Y '+R.us10y+'%, plenty of room')}}
+   if(isNum(R.dxy)){if(R.dxy>=105){m-=0.5;w.push('DXY '+R.dxy+', tight dollar')}else if(R.dxy<100){m+=0.5;w.push('DXY '+R.dxy+', loose dollar')}}
+   if(N&&N.macro&&isNum(N.macro.score)&&N.macro.tagged){m+=N.macro.score*0.5;if(Math.abs(N.macro.score)>=0.3)w.push('Central bank tone '+(N.macro.score>0?'dovish':'hawkish')+' this week')}
+   if(E&&isNum(E.cbp)){if(E.cbp<-0.05){m-=0.5;w.push('Coinbase premium '+pct(E.cbp,3)+', US distributing')}else if(E.cbp>0.05){m+=0.5;w.push('Coinbase premium '+pct(E.cbp,3)+', US accumulating')}}
+   push('Macro · regime',m,w)}
+  {let e=0,w=[],known=isNum(R.vix)||isNum(R.nq_chg_pct);
+   if(isNum(R.vix)){const v=+R.vix;e+=v<16?1:v<20?0.5:v>=28?-1.5:v>=22?-0.75:0;w.push('VIX '+v+(v<18?', calm backdrop':v>=22?', stressed backdrop':''))}
+   if(isNum(R.nq_chg_pct)&&Math.abs(R.nq_chg_pct)>=1.5){e+=R.nq_chg_pct>0?0.5:-0.75;w.push('NQ '+pct(R.nq_chg_pct)+' today, a big day even on a swing view')}
+   if(N&&N.equity&&isNum(N.equity.score)&&N.equity.tagged){e+=N.equity.score;if(Math.abs(N.equity.score)>=0.3)w.push('Earnings and tech headlines lean '+(N.equity.score>0?'positive':'negative'))}
+   push('Equities · trend',e,w,known)}
+  {let g=0,w=[],known=!!(N&&N.geo&&isNum(N.geo.score));
+   if(known){g+=N.geo.score*1.5;const top=N.geo.headlines&&N.geo.headlines.find(h=>h.tag);if(top)w.push(clean(top.title))}
+   if(isNum(R.oil_chg_pct)&&R.oil_chg_pct>2.5){g-=0.75;w.push('Oil '+pct(R.oil_chg_pct)+', supply risk feeds yields');known=true}
+   if(!known)w.push('Start the feed to score geopolitical headlines');
+   push('Geopolitics · days',g,w,known)}
+ }else{
+  // ---- scalp: today's tape and the next hours
+  {let m=0,w=[],known=isNum(R.us10y_chg_bp)||isNum(R.dxy_chg_pct);
+   if(isNum(R.us10y_chg_bp)){const b=+R.us10y_chg_bp;if(b>=5){m-=1;w.push('10Y +'+b+'bp today, yields squeezing risk')}else if(b<=-5){m+=0.5;w.push('10Y '+b+'bp today, rates easing')}else w.push('10Y '+(b>0?'+':'')+b+'bp, quiet')}
+   if(isNum(R.dxy_chg_pct)){const d=+R.dxy_chg_pct;if(d>=0.3){m-=0.75;w.push('Dollar '+pct(d)+' intraday')}else if(d<=-0.3){m+=0.5;w.push('Dollar '+pct(d)+' intraday')}}
+   if(c.br.length){m-=1;w.push(c.br.map(x=>x.rule.asset).join(', ')+' breached')}
+   if(c.reg)w.push(c.reg.name+' regime in the background');
+   push('Macro · today',m,w,known||c.br.length>0)}
+  {let e=0,w=[],known=isNum(R.nq_chg_pct)||isNum(R.vix);
+   if(isNum(R.nq_chg_pct)){const q=+R.nq_chg_pct;e+=q<=-1.5?-1.5:q<=-0.5?-1:q>=1?1:q>=0.3?0.5:0;w.push('NQ '+pct(q)+' today')}
+   if(isNum(R.vix)){const v=+R.vix;e+=v>=25?-1:v<16?0.25:0;w.push('VIX '+v)}
+   w.push(ses.open?'US cash session open, crypto tracks NQ tick for tick':ses.label+', equity read matters less right now');
+   if(!ses.open)e*=0.5;
+   push('Equities · intraday',e,w,known)}
+  {const r=recent('geo',6);let g=r.score*1.5,w=[];
+   if(r.n)w.push(r.n+' geo headline'+(r.n>1?'s':'')+' in 6h'+(r.top?': '+clean(r.top.title):''));else w.push('No market-moving geo headlines in the last 6 hours');
+   const m6=recent('macro',6);if(m6.n){g+=m6.score*0.5;w.push('Central bank headlines in 6h lean '+(m6.score>0?'dovish':'hawkish'))}
+   if(isNum(R.oil_chg_pct)&&Math.abs(R.oil_chg_pct)>2.5){g-=0.5;w.push('Oil '+pct(R.oil_chg_pct)+' today')}
+   push('Headlines · 6h',g,w,!!N)}
+ }
+ // ---- event risk: hours on a scalp, days on a swing
  {const nc=nextCatalyst();if(nc){const h=(new Date(nc.when)-Date.now())/36e5,when=h<1?Math.max(1,Math.round(h*60))+'m':h<48?Math.round(h)+'h':Math.round(h/24)+'d';
   if(sc&&h<=2)out.push({k:'Event risk',v:-1,l:'Headwind',cls:'dn',dot:'opp',why:`${nc.title} in ${when}. Stand aside or cut size into it`});
-  else if((sc&&h<=12)||(!sc&&h<=72))out.push({k:'Event risk',v:0,l:'Watch',cls:'wn',dot:'',why:`${nc.title} in ${when}. Expect a vol spike`});}}
+  else if(sc&&h<=12)out.push({k:'Event risk',v:0,l:'Watch',cls:'wn',dot:'',why:`${nc.title} in ${when}. Close scalps before it`});
+  else if(!sc&&h<=72)out.push({k:'Event risk',v:-0.5,l:'Watch',cls:'wn',dot:'',why:`${nc.title} in ${when}. Size so the swing survives the vol spike`});}}
  return out;
 }
 
@@ -900,7 +929,7 @@ function engineText(e,c,vd){
   `Positioning: ${pf(e.pos)}, funding ${(e.f8*100).toFixed(4)}%/8h${e.cls==='equity'?`, premium ${pct(e.prem*100,2)} vs oracle`:''}${e.hl?`, HL ${(e.hl.f8*100).toFixed(4)}%`:''}, OI ${H.oiCL} ${pct(e.oiChg!=null?e.oiChg*100:null,1)}, OI pct ${e.oiPct!=null?(e.oiPct*100).toFixed(0):'-'}, ${e.oiReg}`,
   `Structure: ${pf(e.str)}, ${e.px>=e.avwap?'above':'below'} ${H.avL} AVWAP ${fp(e.avwap)} (${pct((e.px/e.avwap-1)*100,1)})`,
   (e.cls==='equity'?`Flow: ${pf(e.flw)}, est. delta ${H.cvL[1]} ${fu(e.cv.pB)} from candles${e.rt?`, last ${e.rt.n} trades ${fu(e.rt.net)} net`:''} (no taker data on HL candles, weaker)`:`Flow: ${pf(e.flw)}, spot CVD ${H.cvL[1]} ${e.spot?fu(e.cv.sB):'n/a'}, perp CVD ${H.cvL[1]} ${fu(e.cv.pB)}${e.spot?'':' (perp only, weaker)'}`),
-  `Narrative: ${vd.ns.res}, ${vd.ns.why}${vd.nx?'. '+vd.nx:''}`,
+  `Narrative: ${vd.ns.res}. ${narrPlain(e,vd)}`,
   `Book: bid share ±${b1*100}% ${e.share[b1].v!=null?(e.share[b1].v*100).toFixed(0)+'%':'-'}${e.share[b1].full?'':' (rough)'}, walls ${wb}`,
   `RSI ${H.rsiL[0]} ${e.rsi1?.toFixed(0)}, ${H.rsiL[1]} ${e.rsi4?.toFixed(0)}${e.div?', '+e.div.toLowerCase()+' divergence':''}`,
   ...(e.fund&&e.fund.kind==='equity'?[`Fundamentals: MC ${fu(e.fund.mcap)}, revenue TTM ${fu(e.fund.rev_ttm)}${isNum(e.fund.rev_yoy_pct)?' ('+pct(e.fund.rev_yoy_pct,0)+' YoY)':''}, P/E ${isNum(e.fund.pe)?e.fund.pe.toFixed(1)+'x':'n/a'}, P/S ${isNum(e.fund.ps)?e.fund.ps.toFixed(1)+'x':'n/a'}, FCF yield ${isNum(e.fund.fcf_yield_pct)?nf(e.fund.fcf_yield_pct,1)+'%':'n/a'}`]:[]),
@@ -928,6 +957,29 @@ const SEC=[['checks','Checks'],['plan','Plan'],['narrative','Narrative'],['conte
 function sec(k,title,summary,body){const open=(S.ui&&S.ui[k])!==false;return `<details class="sec" data-sec="${k}" ${open?'open':''}><summary><span class="sh">${title}</span><span class="ss">${summary}</span><svg class="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></summary><div class="sb">${body}</div></details>`}
 const rowv=(k,v,d,cls='')=>`<div class="rv"><span class="rk">${k}</span><span class="rx ${cls}">${v}</span>${d?`<span class="rd">${d}</span>`:''}</div>`;
 const tagSt=(res)=>({pass:['Pass','up'],fail:['Fail','dn'],neutral:['Neutral','wn'],unknown:['Unchecked','mut']}[res]);
+const FLAGW={listing:'exchange listings',upgrade:'upgrades',etf:'ETF talk',earnings:'earnings',guidance:'guidance',acquisition:'M&A',buyback:'buybacks',unlock:'token unlocks',hack:'a hack',legal:'legal trouble',downgrade:'analyst downgrades',upgrade_eq:'analyst upgrades',offering:'a share offering',recall:'a recall',split:'a stock split',delist:'delisting news'};
+function narrPlain(e,vd){const d=document.createElement('div');const long=e.side==='long';const N=e.narr,fl=N&&N.flags||[],has=f=>fl.includes(f);
+ const risk=[has('hack')&&'hack or exploit',has('delist')&&'delisting',has('legal')&&'legal or regulatory',has('recall')&&'recall',has('offering')&&'share offering',has('downgrade')&&'analyst downgrade'].filter(Boolean).join(', ');
+ d.innerHTML=narrText(e,N,vd.ns,vd.nx||'',risk,'',has('unlock')?'1':'',long);return d.textContent}
+function narrText(e,N,ns,matrix,risk,up,unl,long){
+ const out=[],c=esc(e.coin);
+ if(!N){out.push(S.engine.narrMode==='auto'?`No headline read for ${c} yet, the feed has not answered.`:`Narrative set by hand to ${esc(ns.st||'unchecked')}.`)}
+ else{
+  const n2=N.count_2d||0,mom=N.momentum;
+  if(isNum(N.count_2d))out.push(n2===0?`${c} is out of the news: no stories in the last two days, so nothing is pulling new buyers in.`:
+   `${c} had ${n2} stor${n2===1?'y':'ies'} in the last two days${isNum(mom)?`, ${mom>=1.5?'well above':mom>=0.8?'about in line with':'below'} its usual pace`:''}.`);
+  const tone=N.sentiment>0.15?'positive':N.sentiment<-0.15?'negative':'mixed';
+  const drv=(N.flags||[]).filter(f=>!['hack','delist','legal','recall','offering','downgrade'].includes(f)).map(f=>FLAGW[f]||f);
+  if(n2)out.push(`The tone is ${tone}${drv.length?`, with ${drv.slice(0,3).join(', ')} in the mix`:''}.`);
+  const lead=N.headlines&&N.headlines[0];if(lead)out.push(`The lead story: ${esc(lead.title.replace(/ - [^-]+$/,''))}.`);
+  if(risk)out.push(`Red flag: ${esc(risk)} in recent headlines.`);
+  else if(unl&&e.cls!=='equity')out.push(`Unlocks came up this week, so check the schedule before sizing up.`);
+ }
+ const notes=[S.engine.catalyst&&'catalyst: '+S.engine.catalyst,S.engine.sentiment&&'CT: '+S.engine.sentiment,S.engine.unlocks&&'unlocks: '+S.engine.unlocks].filter(Boolean);
+ if(notes.length)out.push(`Your read, ${esc(notes.join('; '))}.`);
+ out.push(esc(matrix));
+ return out.join(' ');
+}
 function renderSide(){try{renderSideInner()}catch(err){console.error(err);const el=$('#side');el.innerHTML=`<div class="banner" style="margin-top:6px"><span class="dot"></span>Panel error: ${esc(err.message)}</div><p class="note">Data loaded, but drawing the panel failed. Send this message to fix it.</p><button class="btn s" data-a="run">Retry</button>`}}
 function renderSideInner(){
  const el=$('#side');const e=E,coin=curId(),tkn=curTk();
@@ -963,19 +1015,9 @@ function renderSideInner(){
  const reg=S.engine.regional||(e.cls==='equity'?`${e.ses.label}. Perp ${pct(e.prem*100,2)} vs oracle ${fp(e.oracle)}${e.ses.open?'':', so off-hours moves are HL traders alone'}`:'')||(e.cbp!=null?`Coinbase premium ${pct(e.cbp,3)}${Math.abs(e.cbp)<0.03?', US and offshore in line':e.cbp>0?', US paying up':', US selling into offshore'}`:'')+(e.hl?`. HL funding ${(e.hl.f8*100).toFixed(4)}% vs Binance ${(e.f8*100).toFixed(4)}%`:'');
  const nt=(v)=>v?esc(v):'<span class="mut">Not checked</span>';
  const narrative=sec('narrative','Narrative',`<span class="${st[1]}">${strengthTxt}</span>${N&&isNum(N.count_2d)?`<b>${N.count_2d} in 2d</b>`:''}`,
-  `<div class="seg-wrap">${seg([['auto','Auto'],['strong','Strong'],['neutral','Neutral'],['weak','Weak']],mode,'enarr')}</div>`
-  +rowv('Verdict',`<span class="${st[1]}">${st[0]}</span>`,esc(matrix))
-  +rowv('Data state',esc(ds[0]),esc(ds[1])+'.')
-  +rowv('Coverage',N&&isNum(N.count_2d)?`${N.count_2d} / ${N.count_7d??'-'}`:'-',N?`Headlines in 2 days / 7 days. Momentum ${N.momentum!=null?N.momentum+'x':'n/a'} vs the prior run rate. ${esc(N.why)}.`:(mode==='auto'?'Start the local feed for headline coverage.':'Set by hand.'))
-  +rowv('Live catalyst','',nt(live))
-  +rowv('Upcoming','',nt(up))
-  +(e.cls==='equity'?'':rowv('Unlocks',has('unlock')&&!S.engine.unlocks?'<span class="op">Flag</span>':'',nt(unl)))
-  +rowv('Sentiment','',nt(sentTxt))
-  +rowv(e.cls==='equity'?'Session':'Regional','',nt(reg))
-  +(risk?rowv('Red flags','<span class="dn">Yes</span>',esc(risk)+' in recent headlines.'):'')
-  +(S.engine.regimeChange?rowv('Regime change','<span class="ac">On</span>','Targets extend to 90d extremes and round-number magnets.'):'')
-  +(N&&N.headlines&&N.headlines.length?`<div class="rk" style="margin-top:10px">Top headlines</div>`+N.headlines.slice(0,3).map(h=>`<div class="hl"><span class="dot ${h.tag>0?'acc':h.tag<0?'opp':''}"></span><a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a></div>`).join(''):'')
-  +`<p class="note" style="margin:8px 0 0">${e.hz==='scalp'?'On a scalp the story only blocks the trade on red flags. ':''}Headlines are not X. Add your CT read below the chart.</p>`);
+  `<p class="nsum">${narrText(e,N,ns,matrix,risk,up,unl,long)}</p>`
+  +(N&&N.headlines&&N.headlines.length?N.headlines.slice(0,3).map(h=>`<div class="hl"><span class="dot ${h.tag>0?'acc':h.tag<0?'opp':''}"></span><a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a></div>`).join(''):'')
+  +`<div class="seg-wrap" style="margin-top:10px">${seg([['auto','Auto'],['strong','Strong'],['neutral','Neutral'],['weak','Weak']],mode,'enarr')}</div>`);
  // fundamentals
  const F=e.fund,R=F&&F.ratios||{},xf=v=>isNum(v)?(v>=100?v.toFixed(0):v.toFixed(1))+'x':'-';
  const fsum=F?`<b>MC ${fu(F.mcap)}</b>${isNum(R.p_rev)?`<span>P/S ${xf(R.p_rev)}</span>`:isNum(R.fdv_mcap)?`<span>FDV ${xf(R.fdv_mcap)}</span>`:''}`:'<span class="mut">Feed off</span>';
@@ -1028,17 +1070,27 @@ function renderSideInner(){
  tbody+=(e.cls==='equity'?'':rowv('Binance top',tp?`L/S ${tp.toFixed(2)}`:'-',tp?`Top trader positions. S/L ${(1/tp).toFixed(2)}${chgR(e.topP)!=null?', '+(chgR(e.topP)>=0?'+':'')+chgR(e.topP).toFixed(2)+' over the window':''}. Accounts L/S ${ta?ta.toFixed(2):'-'}.`:'No top trader data.')
   +rowv('Binance all',gl?`L/S ${gl.toFixed(2)}`:'-',gl?`All accounts. S/L ${(1/gl).toFixed(2)}. ${gl>2?'Retail leans hard long.':gl<0.8?'Retail leans short.':''}`:''));
  const tradersSec=sec('hl','Top traders',tsum,tbody);
+ // largest positions in this asset
+ const BG=Hc&&Hc.largest||[],B10=Hc&&Hc.largest_agg10,bh=B10?B10.longs+B10.shorts:0;
+ const bsum=bh?`<span class="${B10.long_pct>=50?'ac':'op'}">${nf(B10.long_pct,0)}% long</span><b>${fu(B10.long_notional+B10.short_notional)}</b>`:'<span class="mut">-</span>';
+ const bLean=bh?B10.long_pct:null,bAgainst=isNum(bLean)&&(long?bLean<35:bLean>65),bWith=isNum(bLean)&&(long?bLean>65:bLean<35);
+ const biggest=sec('big','Largest positions',bsum,BG.length?
+   rowv('Top 10 read',`<span class="${bAgainst?'dn':bWith?'up':'mut'}">${bAgainst?'Against you':bWith?'With you':'Split'}</span>`,`The 10 biggest ${esc(e.coin)} positions the server can see: ${B10.longs} long, ${B10.shorts} short, ${fu(B10.long_notional)} vs ${fu(B10.short_notional)}. Avg entry ${fp(B10.avg_entry_long)} long, ${fp(B10.avg_entry_short)} short.`)
+   +`<div class="tpr bg th"><span></span><span>Size</span><span>Entry</span><span>Liq</span><span>uPnL</span><span>Who</span></div>`
+   +BG.slice(0,12).map(t=>`<div class="tpr bg" title="${esc(t.addr)}${t.name?' · '+esc(t.name):''}"><span class="${t.side==='long'?'ac':'op'}">${t.side==='long'?'L':'S'}</span><span>${fu(t.notional)}</span><span>${fp(t.entry)}</span><span class="mut">${t.liq?fp(t.liq):'-'}</span><span class="${sign(t.upnl)}">${fu(t.upnl)}</span><span class="mut">${t.tag==='whale'?'whale':t.tag==='top 30d'?'top 30d':isNum(t.coin_pnl)?(t.coin_pnl>=0?'+':'')+fu(t.coin_pnl):'active'}</span></div>`).join('')
+   +`<p class="note" style="margin:8px 0 0">From the 200 biggest HL accounts, the top 150 by 30d PnL and every wallet seen trading ${esc(e.coin)}. Hover a row for the wallet. Who: whale, top 30d trader, or their realized PnL on ${esc(e.coin)}.</p>`
+  :`<p class="note">${Hc?'No large positions found yet. The first scan of the biggest HL accounts takes a couple of minutes.':'Start sparsity_feed.py to see the biggest positions.'}</p>`);
  // context
  const tw=vd.wd.filter(w=>w.l==='Tailwind').length,hw=vd.hw.length;
  const nc=nextCatalyst();
  const context=sec('context','Context',`${vd.wd.map(w=>`<i class="sq ${w.l==='Tailwind'?'a':w.l==='Headwind'?'o':''}"></i>`).join('')}<b>${tw} tail · ${hw} head</b>`,
   vd.wd.map(w=>rowv(w.k,`<span class="${w.cls}">${w.l}</span>`,esc(w.why)+'.')).join('')
   +(nc&&!vd.wd.some(w=>w.k==='Event risk')?rowv('Next event','',`${esc(nc.title)}, ${new Date(nc.when).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}`):'')
-  +`<p class="note" style="margin:8px 0 0">Scored for a ${H.name.toLowerCase()} ${e.side}. ${e.hz==='scalp'?'Regime counts half, the next 2 hours of events count most. ':''}Two headwinds halve the size.</p>`);
+  +`<p class="note" style="margin:8px 0 0">Scored for a ${H.name.toLowerCase()} ${e.side}. ${e.hz==='scalp'?'Scalp reads today\'s moves, the last 6 hours of headlines and events in the next 2 hours. ':'Swing reads the regime, rate and dollar levels and events in the next 3 days. '}Two headwinds halve the size.</p>`);
  el.innerHTML=head+`<div class="${e.loading?'dim':''}">
   <div class="vd"><div class="pill"><span class="dot ${e.score===3?'ok':e.score===2?'acc':'bad'}"></span>Score ${e.score}/3 · ${H.name} ${e.side}</div>
   <h2>${esc(vd.v)}.</h2>${vd.nx?`<p>${esc(vd.nx)}</p>`:''}</div>
-  ${checks}${plan}${narrative}${fundamentalsSec}${tradersSec}${context}
+  ${checks}${plan}${narrative}${fundamentalsSec}${tradersSec}${biggest}${context}
   <div class="row" style="margin-top:16px;gap:8px"><button class="btn p s" data-a="run">Refresh</button><button class="btn s" data-a="copy" data-t="eTxt">Copy read</button><button class="btn s" data-a="toPos">Add to positions</button></div>
   <p class="note" id="eMsg" style="margin:8px 0 0"></p>
   <p class="src">${esc(e.sym)} · ${new Date(e.at).toLocaleTimeString()}${e.loading?' · updating':''}</p>

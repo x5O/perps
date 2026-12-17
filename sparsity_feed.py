@@ -346,6 +346,31 @@ def pick_cohort(rows, n):
     return out[:n]
 
 
+WHALES = int(os.environ.get("SPARSITY_WHALES", "200"))
+
+
+def pick_whales(rows, n, skip):
+    """The biggest accounts on Hyperliquid by account value, so large positions show up even
+    when those wallets are not trading right now."""
+    out = []
+    for r in rows:
+        a = r.get("ethAddress")
+        if not a or a in skip:
+            continue
+        try:
+            av = float(r.get("accountValue") or 0)
+            pnl = float(win(r, "month").get("pnl") or 0)
+        except (TypeError, ValueError):
+            continue
+        out.append({"addr": a, "name": r.get("displayName"), "account": av, "pnl_30d": pnl,
+                    "pnl_all": float(win(r, "allTime").get("pnl") or 0), "whale": True})
+    out.sort(key=lambda x: -x["account"])
+    for i, x in enumerate(out[:n]):
+        x["rank"] = None
+        x["whale_rank"] = i + 1
+    return out[:n]
+
+
 def hl_dexes():
     """Main dex ("") plus every HIP-3 builder dex, where equity perps live."""
     def f():
@@ -433,6 +458,7 @@ def wallet_positions(t, dex):
         if dex and ":" not in c:
             c = dex + ":" + c
         out.append({"addr": t["addr"], "name": t["name"], "rank": t["rank"], "pnl_30d": t["pnl_30d"],
+                    "whale": t.get("whale", False), "account": t.get("account"),
                     "coin": norm(c), "dex": dex, "side": "long" if szi > 0 else "short",
                     "size": abs(szi), "notional": float(p.get("positionValue") or 0),
                     "entry": float(p.get("entryPx") or 0),
@@ -444,14 +470,16 @@ def wallet_positions(t, dex):
 
 def scan_once():
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    cohort = pick_cohort(load_leaderboard(), COHORT)
+    rows = load_leaderboard()
+    cohort = pick_cohort(rows, COHORT)
+    whales = pick_whales(rows, WHALES, {t["addr"] for t in cohort})
     dexes = active_dexes()
-    jobs = [(t, d) for t in cohort for d in dexes]
+    jobs = [(t, d) for t in cohort + whales for d in dexes]
     first = not HLSNAP["positions"]
     pos, done, errors = [], 0, 0
     HLSNAP.update(scanning=True, progress="0/%d" % len(jobs), dexes=dexes)
     if first:
-        HLSNAP["status"] = "scanning 0/%d wallets" % len(cohort)
+        HLSNAP["status"] = "scanning 0/%d wallets" % (len(cohort) + len(whales))
     with ThreadPoolExecutor(max_workers=6) as ex:
         futs = [ex.submit(wallet_positions, t, d) for t, d in jobs]
         for fu in as_completed(futs):
@@ -465,10 +493,11 @@ def scan_once():
                 HLSNAP.update(positions=list(pos), cohort=cohort, at=time.time(), status="live",
                               partial=True, error="")
             if first and HLSNAP["status"] != "live":
-                HLSNAP["status"] = "scanning %d/%d wallets" % (done * len(cohort) // max(len(jobs), 1), len(cohort))
+                nw = len(cohort) + len(whales)
+                HLSNAP["status"] = "scanning %d/%d wallets" % (done * nw // max(len(jobs), 1), nw)
     if errors > len(jobs) // 2:
         raise RuntimeError("%d of %d wallet calls failed" % (errors, len(jobs)))
-    prev = {c: v["net"] for c, v in aggregate_all(HLSNAP["positions"]).items()} \
+    prev = {c: v["net"] for c, v in aggregate_all([q for q in HLSNAP["positions"] if not q.get("whale")]).items()} \
         if HLSNAP["positions"] and not HLSNAP.get("partial") else HLSNAP.get("prev", {})
     HLSNAP.update(positions=pos, cohort=cohort, at=time.time(), prev=prev, status="live", error="",
                   partial=False, scanning=False, errors=errors)
@@ -704,7 +733,8 @@ def asset_scan(coin):
         a_top["net_change"] = a_top["net"] - prev["top_agg"]["net"]
     ASSET[coin] = {"status": "live", "at": time.time(), "coin": coin, "seen": len(tape), "checked": len(cands),
                    "scored": len(scored), "top_n": len(top), "top_agg": a_top, "worst_agg": a_worst, "all_agg": a_all,
-                   "top": top[:12], "biggest": sorted(holders, key=lambda t: -t["notional"])[:8]}
+                   "top": top[:12], "biggest": sorted(holders, key=lambda t: -t["notional"])[:8],
+                   "holders_all": sorted(holders, key=lambda t: -t["notional"])[:60]}
 
 
 def _safe(fn, *a):
@@ -723,27 +753,48 @@ def asset_loop():
         time.sleep(5)
 
 
+def largest(coin, n=15):
+    """Biggest open positions in one coin across every wallet the feed knows: top PnL wallets,
+    the biggest accounts, and everyone seen trading this coin."""
+    rows = {}
+    for p in HLSNAP["positions"]:
+        if p["coin"] == coin:
+            rows[p["addr"].lower()] = dict(p, tag="whale" if p.get("whale") else "top 30d")
+    for t in (ASSET.get(coin) or {}).get("holders_all", []):
+        r = rows.get(t["addr"].lower())
+        if r is None:
+            rows[t["addr"].lower()] = dict(t, tag="active")
+        if t.get("coin_pnl") is not None:
+            rows[t["addr"].lower()]["coin_pnl"] = t["coin_pnl"]
+    top = sorted(rows.values(), key=lambda r: -(r.get("notional") or 0))[:n]
+    keep = ("addr", "name", "side", "notional", "size", "entry", "liq", "upnl", "lev", "tag", "coin_pnl",
+            "pnl_30d", "account")
+    return [{k: r.get(k) for k in keep} for r in top], agg(top[:10]), agg(top)
+
+
 def hl_coin(coin):
     coin = norm(re.sub(r"[^A-Za-z0-9:]", "", coin))
-    ps = [p for p in HLSNAP["positions"] if p["coin"] == coin]
+    ps = [p for p in HLSNAP["positions"] if p["coin"] == coin and not p.get("whale")]
     a = agg(ps)
     prev = HLSNAP["prev"].get(coin)
     a["net_change"] = a["net"] - prev if prev is not None else None
     top = sorted(ps, key=lambda p: -p["notional"])[:10]
+    big, big10, big_all = largest(coin)
+    a["largest"], a["largest_agg10"], a["largest_agg"] = big, big10, big_all
     return dict(a, coin=coin, status=HLSNAP["status"], at=HLSNAP["at"], cohort=len(HLSNAP["cohort"]),
                 progress=HLSNAP.get("progress"), partial=HLSNAP.get("partial", False),
                 holders=len({p["addr"] for p in ps}), top=top)
 
 
 def hl_top():
-    a = aggregate_all(HLSNAP["positions"])
+    a = aggregate_all([p for p in HLSNAP["positions"] if not p.get("whale")])
     rows = [dict(v, coin=coin_key(c)) for c, v in a.items()]
     tot_l = sum(r["long_notional"] for r in rows)
     tot_s = sum(r["short_notional"] for r in rows)
     return {"status": HLSNAP["status"], "at": HLSNAP["at"], "cohort": len(HLSNAP["cohort"]),
             "progress": HLSNAP.get("progress"), "partial": HLSNAP.get("partial", False),
             "dexes": HLSNAP.get("dexes"),
-            "wallets_in_market": len({p["addr"] for p in HLSNAP["positions"]}),
+            "wallets_in_market": len({p["addr"] for p in HLSNAP["positions"] if not p.get("whale")}),
             "total_long": tot_l, "total_short": tot_s,
             "most_long": sorted(rows, key=lambda r: -r["net"])[:10],
             "most_short": sorted(rows, key=lambda r: r["net"])[:10],
@@ -1094,7 +1145,9 @@ class H(BaseHTTPRequestHandler):
                 coin = norm(re.sub(r"[^A-Za-z0-9:]", "", (qs.get("coin") or [""])[0]))
                 watch(coin)
                 out = hl_coin(coin)
-                out["asset"] = ASSET.get(coin) or {"status": "collecting", "seen": len(TAPE.get(coin, {}))}
+                A = ASSET.get(coin)
+                out["asset"] = {k: v for k, v in A.items() if k != "holders_all"} if A else \
+                    {"status": "collecting", "seen": len(TAPE.get(coin, {}))}
                 return self._send(200, out)
             if u.path == "/hl/oi":
                 return self._send(200, {"coin": norm((qs.get("coin") or [""])[0]),
