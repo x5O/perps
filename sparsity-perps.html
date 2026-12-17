@@ -656,11 +656,12 @@ async function hlCandles(coin,iv,n){const end=Date.now();const r=await HLP({type
  return (r||[]).map(c=>{const o=+c.o,h=+c.h,l=+c.l,cl=+c.c,v=+c.v,qv=v*cl,rg=h-l;return{t:c.t,o,h,l,c:cl,v,qv,d:rg>0?qv*((cl-l)-(h-cl))/rg:0}})}
 function usSession(){const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'numeric',hour12:false}).formatToParts(new Date());const g=t=>p.find(x=>x.type===t)?.value;const wd=g('weekday'),m=(+g('hour'))%24*60+(+g('minute'));
  const open=!['Sat','Sun'].includes(wd)&&m>=570&&m<960;return{open,label:open?'US market open':['Sat','Sun'].includes(wd)?'US market closed, weekend':m<570?'US pre-market':'US after-hours'}}
-let E=null,ENG_BUSY=false;
+let E=null,ENG_BUSY=false,RUNSEQ=0;
 async function runEngine(){
  const coin=coinOf(S.chart.sym),side=S.engine.side==='short'?'short':'long',H=hzOf(),hz=H.k,W=[];
  if(!coin)return;
  if(isEq())return runEngineEq();
+ const run=++RUNSEQ;
  ENG_BUSY=true;E=E&&E.id===coin?{...E,loading:true}:{id:coin,coin,side,loading:true};renderSide();
  const safe=(p,l)=>p.catch(e=>{W.push(l+': '+e.message);return null});
  try{
@@ -762,8 +763,9 @@ async function runEngine(){
   }
   const cbp=cbBtc&&bnBtc?(+cbBtc.price-+bnBtc.price)/+bnBtc.price*100:null;
   if(narr&&narr.warnings&&narr.warnings.length)W.push(...narr.warnings);
+  if(run!==RUNSEQ)return;
   E={id:coin,cls:'crypto',coin,sym,side,hz,px,f8,hl,rsi1,rsi4,div,A,chg24,chg7,chgB,cv,spot:!!s1,oiPct,oiChg,oiNow,oiReg,lsr,avwap,anchorT,levels:lv,books,walls,share,pos,str,flw,score,sf,plan,cbp,narr:narr&&narr.strength!==undefined?narr:null,lsHist:ls&&ls.length?ls.map(x=>+x.longShortRatio):null,topP:topP&&topP.length?topP.map(x=>+x.longShortRatio):null,topA:topA&&topA.length?topA.map(x=>+x.longShortRatio):null,fund:fund&&!fund.error?fund:null,hlc:hlc&&!hlc.error?hlc:null,W,at:Date.now()};
- }catch(e){E={id:coin,coin,side,hz,err:e.message,W}}
+ }catch(e){if(run!==RUNSEQ)return;E={id:coin,coin,side,hz,err:e.message,W}}
  ENG_BUSY=false;renderSide();renderTradeMore();drawPlan();
 }
 
@@ -771,6 +773,7 @@ async function runEngine(){
 async function runEngineEq(){
  const id=S.chart.eq,tk=curTk(),dex=(id||'').split(':')[0],side=S.engine.side==='short'?'short':'long',H=hzOf(),hz=H.k,sc=hz==='scalp',W=[];
  if(!id)return;
+ const run=++RUNSEQ;
  ENG_BUSY=true;E=E&&E.id===id?{...E,loading:true}:{id,coin:tk,side,loading:true};renderSide();
  const safe=(p,l)=>p.catch(e=>{W.push(l+': '+e.message);return null});
  const FU=S.feed.url.replace(/\/$/,''),q=encodeURIComponent(id);
@@ -835,9 +838,10 @@ async function runEngineEq(){
    if(!sc&&S.engine.regimeChange&&hi90){const st2=mag/2,ext=long?hi90:lo90;[['90d '+(long?'high':'low')+' swing',ext],...[1,2].map(k=>['Round magnet',long?(Math.floor(Math.max(ext,entry)/st2)+k)*st2:(Math.ceil(Math.min(ext,entry)/st2)-k)*st2])].forEach(([n,p])=>{if(long?p>entry:p<entry)T.push({n,p,rr:Math.abs(p-entry)/risk,swing:true})})}
    plan={entry,stop,risk,cl,T,rrOK:T.some(t=>t.rr>=H.rr),dist:Math.abs(px-entry)/A,atLevel:Math.abs(px-entry)/A<0.3}}
   if(narr&&narr.warnings&&narr.warnings.length)W.push(...narr.warnings);
+  if(run!==RUNSEQ)return;
   E={id,cls:'equity',coin:tk,sym:id,side,hz,px,f8,hl:null,rsi1,rsi4,div,A,chg24,chg7,chgB,cv,spot:false,est:true,rt,prem,oracle,ses,oiPct,oiChg,oiNow,oiReg,lsr:null,avwap,anchorT,levels:lv,books,walls,share,pos,str,flw,score,sf,plan,cbp:null,
    narr:narr&&narr.strength!==undefined?narr:null,lsHist:null,topP:null,topA:null,fund:fund&&!fund.error?fund:null,hlc:hlc&&!hlc.error?hlc:null,W,at:Date.now()};
- }catch(e){E={id,coin:tk,side,hz,err:e.message,W}}
+ }catch(e){if(run!==RUNSEQ)return;E={id,coin:tk,side,hz,err:e.message,W}}
  ENG_BUSY=false;renderSide();renderTradeMore();drawPlan();
 }
 function eqTable(){if(!HIP.length)return '';const rows=HIP.slice(0,40);
@@ -1070,14 +1074,16 @@ async function getBars(iv,n){
  if(isEq())return hlCandles(S.chart.eq,iv,n);
  const {sym}=await resolveSym(coinOf(S.chart.sym));return (await j(`${FA}/fapi/v1/klines?symbol=${sym}&interval=${iv}&limit=${n}`)).map(K);
 }
+function resetChart(){if(!CS)return;PL.forEach(l=>{try{CS.removePriceLine(l)}catch(e){}});PL=[];BARS=[];CS.setData([]);AV.setData([])}
 async function loadChart(){
  const id=curId(),iv=S.chart.iv,key=id+'|'+iv;
- if(!initChart())return;CHART_KEY=key;$('#chartMsg').hidden=false;$('#chartMsg').textContent=id?'Loading '+curTk()+'…':'Pick a market.';
+ if(!initChart())return;CHART_KEY=key;resetChart();$('#chartMsg').hidden=false;$('#chartMsg').textContent=id?'Loading '+curTk()+'…':'Pick a market.';
  clearInterval(POLL);if(!id)return;
  try{const bars=await getBars(iv,1000);if(CHART_KEY!==key)return;if(!bars.length)throw new Error('No candles for '+id+'.');
   BARS=bars;const d=dec(BARS.at(-1).c);
   CS.applyOptions({priceFormat:{type:'price',precision:d,minMove:10**-d}});
   CS.setData(BARS.map(b=>({time:b.t/1000,open:b.o,high:b.h,low:b.l,close:b.c})));
+  CH.priceScale('right').applyOptions({autoScale:true});
   CH.timeScale().setVisibleLogicalRange({from:BARS.length-160,to:BARS.length+8});
   $('#chartMsg').hidden=true;$('#chartSrc').textContent=isEq()?`${id} · Hyperliquid HIP-3 · ${iv}`:`${(await resolveSym(coinOf(S.chart.sym))).sym} · Binance USD-M · ${iv}`;drawPlan();
   POLL=setInterval(pollBar,10000);
