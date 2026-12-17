@@ -50,13 +50,14 @@ if [ -d "$SRC/.git" ]; then
   if [ -f "$ETC/gh_token" ] && [ "${RESET_TOKEN:-0}" != "1" ]; then
     TOKEN="$(cat "$ETC/gh_token")"
   else
-    echo "    Paste a GitHub token with read access to this repo (input is hidden), then Enter:"
+    echo "    Paste a GitHub token with read access to this repo (input is hidden), then Enter."
+    echo "    Public repo? Just press Enter."
     read -rs TOKEN
     echo
     printf '%s' "$TOKEN" > "$ETC/gh_token"
     chmod 600 "$ETC/gh_token"
   fi
-  AUTH_URL="${REMOTE/https:\/\//https://x-access-token:$TOKEN@}"
+  if [ -n "$TOKEN" ]; then AUTH_URL="${REMOTE/https:\/\//https://x-access-token:$TOKEN@}"; else AUTH_URL="$REMOTE"; fi
   rm -rf "$APP/src"
   git clone --quiet --depth 1 --branch main "$AUTH_URL" "$APP/src"
   chmod 700 "$APP/src"
