@@ -15,6 +15,7 @@ Endpoints
   GET /hl/oi?coin=xyz:TSLA         open interest history the feed recorded (HL has no OI history API)
   Equities: pass HIP-3 names like xyz:TSLA. Fundamentals then come from SEC filings,
   narrative from stock headlines. Set SPARSITY_SEC_UA="Your Name you@mail.com" (SEC asks for it).
+  GET /logo?kind=equity&tk=TSLA    token or company logo, fetched once and cached on disk
   GET|POST /proxy?u=<url>          relays Binance, Hyperliquid and Coinbase calls when the browser
                                    cannot reach them directly (ad blockers, VPNs, CORS)
   GET /health                      ok
@@ -747,6 +748,68 @@ def narrative(coin, name, warn):
             "sentiment": sent, "flags": flags, "strength": strength, "why": why, "headlines": d2[:6]}
 
 
+# ---------- logos: fetched once per ticker, kept on disk ----------
+LOGO_DIR = LB_FILE.parent / "logos"
+
+
+def logo_sources(tk, kind):
+    if kind == "equity":
+        return ["https://financialmodelingprep.com/image-stock/%s.png" % tk,
+                "https://assets.parqet.com/logos/symbol/%s?format=png" % tk]
+    out = []
+    try:
+        res = getj(GECKO + "/search?query=" + urllib.parse.quote(tk))
+        hits = [c for c in res.get("coins", []) if (c.get("symbol") or "").upper() == tk]
+        hits.sort(key=lambda c: c.get("market_cap_rank") or 10 ** 9)
+        if hits:
+            out.append(hits[0].get("large") or hits[0].get("thumb"))
+    except Exception:
+        pass
+    out.append("https://cdn.jsdelivr.net/npm/cryptocurrency-icons@0.18.1/128/color/%s.png" % tk.lower())
+    return [u for u in out if u]
+
+
+def logo(tk, kind):
+    tk = re.sub(r"[^A-Z0-9.]", "", tk.upper())[:15]
+    kind = "equity" if kind == "equity" else "crypto"
+    if not tk:
+        return None, None
+    LOGO_DIR.mkdir(parents=True, exist_ok=True)
+    f = LOGO_DIR / ("%s-%s.img" % (kind, tk))
+    miss = LOGO_DIR / ("%s-%s.miss" % (kind, tk))
+    if f.exists():
+        data = f.read_bytes()
+        return data, sniff(data)
+    if miss.exists() and time.time() - miss.stat().st_mtime < 86400:
+        return None, None
+    for u in logo_sources(tk, kind):
+        try:
+            data = get(u, 15)
+        except Exception:
+            continue
+        ct = sniff(data)
+        if ct and len(data) > 200:
+            f.write_bytes(data)
+            return data, ct
+    miss.write_text("")
+    return None, None
+
+
+def sniff(b):
+    if b[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if b[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    if b[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    head = b[:300].lstrip().lower()
+    if head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in head):
+        return "image/svg+xml"
+    return None
+
+
 # ---------- exchange proxy: used when the browser cannot reach an exchange directly ----------
 PROXY_HOSTS = {"fapi.binance.com", "api.binance.com", "api.hyperliquid.xyz", "api.exchange.coinbase.com"}
 
@@ -824,6 +887,20 @@ class H(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 return self.wfile.write(body)
+            if u.path == "/logo":
+                data, ct = logo((qs.get("tk") or [""])[0], (qs.get("kind") or ["crypto"])[0])
+                if not data:
+                    self.send_response(404)
+                    self.send_header("Cache-Control", "max-age=3600")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", ct)
+                self.send_header("Cache-Control", "max-age=604800")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                return self.wfile.write(data)
             if u.path == "/proxy":
                 try:
                     code, data = proxy("GET", (qs.get("u") or [""])[0])

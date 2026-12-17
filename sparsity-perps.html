@@ -23,7 +23,7 @@ a{color:var(--acc)}
 .scroll{overflow-x:auto}
 @keyframes rise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 .in{animation:rise .2s var(--e) both}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
 <body>
@@ -125,7 +125,12 @@ pre.out{white-space:pre-wrap;background:var(--paper);border:1px solid var(--rule
 .tb{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .tb .symin{width:120px;font-family:var(--mono);text-transform:uppercase;font-weight:600}
 .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--rule);background:var(--card);border-radius:999px;padding:0 10px 0 5px;min-height:32px;font:500 13px/1 var(--mono);color:var(--ink2);cursor:pointer}
-.chip:hover{background:var(--track)}.chip span:last-child{font-size:12px}.chip.on{border-color:var(--ink);color:var(--ink)}
+.chip{flex:none;scroll-snap-align:start}.chip:hover{background:var(--track)}
+.chipwrap{display:flex;align-items:center;gap:4px;flex:1 1 100%;order:10;min-width:0}
+#chips{position:relative;display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none;flex:1;min-width:0;scroll-behavior:smooth;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 10px,#000 calc(100% - 18px),transparent)}
+#chips::-webkit-scrollbar{display:none}
+.arw{flex:none;width:30px;height:30px;border-radius:999px;border:1px solid var(--rule);background:var(--card);color:var(--ink2);cursor:pointer;font:500 16px/1 var(--mono)}
+.arw:hover{background:var(--track)}.chip span:last-child{font-size:12px}.chip.on{border-color:var(--ink);color:var(--ink)}
 #chart{height:calc(100vh - 230px);min-height:480px;position:relative}
 @media(max-width:700px){#chart{height:420px;min-height:0}}
 .cmsg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--ink2);pointer-events:none;z-index:3}
@@ -163,7 +168,7 @@ details.sec summary::-webkit-details-marker{display:none}
     <div class="card cc">
       <div class="tb">
         <div id="clsSeg"></div><input class="symin" id="symIn" aria-label="Ticker" autocomplete="off" spellcheck="false" placeholder="COIN">
-        <div class="row" id="chips" style="gap:6px"></div>
+        <div class="chipwrap"><button class="arw" data-a="chipscroll" data-v="-1" aria-label="Scroll markets left">‹</button><div id="chips"></div><button class="arw" data-a="chipscroll" data-v="1" aria-label="Scroll markets right">›</button></div>
         <div style="margin-left:auto" id="ivSeg"></div>
         <label class="row note" style="gap:6px"><input type="checkbox" id="lvTog" data-b="chart.levels"> Levels</label>
       </div>
@@ -455,7 +460,10 @@ function seg(opts,cur,act,extra=''){return `<div class="seg" role="radiogroup">$
 function placeFills(){document.querySelectorAll('.seg').forEach(s=>{const on=s.querySelector('button.on'),f=s.querySelector('.fill');if(!f)return;if(!on){f.style.opacity=0;return}f.style.opacity=1;f.style.left=on.offsetLeft+'px';f.style.top=on.offsetTop+'px';f.style.width=on.offsetWidth+'px';f.style.height=on.offsetHeight+'px'});
  const tb=document.querySelector('#tabs button[aria-selected=true]'),u=$('#tabs .uline');if(tb&&u){u.style.left=tb.offsetLeft+'px';u.style.width=tb.offsetWidth+'px'}}
 const LOGOS={"BTC": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgZmlsbD0ibm9uZSIgdmlld0JveD0iMCAwIDI0IDI0IiBjbGFzcz0id2ViM2ljb25zIj4KICAgIDxnIGNsaXAtcGF0aD0idXJsKCNCVENfX2EpIj4KICAgICAgICA8cGF0aCBmaWxsPSIjRjc5MzFBIiBkPSJNMjQgMEgwdjI0aDI0eiIvPgogICAgICAgIDxwYXRoIGZpbGw9IiNmZmYiIGQ9Ik0xOC4wMTEgMTAuNDMyYy4yNDktMS42ODQtMS4wMjYtMi41ODItMi43ODMtMy4xOTJsLjU3LTIuMjctMS4zODgtLjM0NS0uNTUzIDIuMjE0LTEuMTA3LS4yNjUuNTYxLTIuMjNMMTEuOTI0IDRsLS41NyAyLjI3OC0uODgyLS4yMDl2LS4wMDhMOC41NTYgNS41OGwtLjM3IDEuNDgzczEuMDI3LjI0MiAxLjAxMS4yNWMuNTYyLjE0NC42NTguNTEzLjY0Mi44MDFsLS42NDIgMi41OTkuMTQ1LjA0OC0uMTUzLS4wMzItLjkwNiAzLjYzM2MtLjA2NC4xNjktLjI0MS40MjUtLjYzMy4zMi4wMTUuMDI1LTEuMDAzLS4yNC0xLjAwMy0uMjRsLS42OSAxLjU4IDEuODA1LjQ0OS45ODYuMjU3LS41NzcgMi4zMDIgMS4zODcuMzQ0LjU2Mi0yLjI3NyAxLjExNC4yODgtLjU2OSAyLjI3IDEuMzg3LjM0NS41Ny0yLjMwMmMyLjM2NS40NDkgNC4xNDYuMjczIDQuODkyLTEuODY5LjYwMi0xLjcyNC0uMDMyLTIuNzEtMS4yNzUtMy4zNjguOTA2LS4yIDEuNTg4LS44MDIgMS43NjQtMi4wM3ptLTMuMTY4IDQuNDQzYy0uNDI1IDEuNzI1LTMuMzI4Ljc4Ni00LjI2Ni41NjFsLjc2Mi0zLjA1NWMuOTM4LjI0IDMuOTU0LjY5OCAzLjUwNCAyLjQ4NnptLjQyNS00LjQ2N2MtLjM4NSAxLjU2NC0yLjgwNy43Ny0zLjU4NS41NzhsLjY5LTIuNzY4Yy43ODYuMTkzIDMuMzA0LjU2MiAyLjg5NSAyLjE5Ii8+CiAgICA8L2c+CiAgICA8ZGVmcz4KICAgICAgICA8Y2xpcFBhdGggaWQ9IkJUQ19fYSI+CiAgICAgICAgICAgIDxwYXRoIGZpbGw9IiNmZmYiIGQ9Ik0wIDBoMjR2MjRIMHoiLz4KICAgICAgICA8L2NsaXBQYXRoPgogICAgPC9kZWZzPgo8L3N2Zz4K", "ETH": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgZmlsbD0ibm9uZSIgdmlld0JveD0iMCAwIDI0IDI0IiBjbGFzcz0id2ViM2ljb25zIj4KICAgIDxnIGNsaXAtcGF0aD0idXJsKCNFVEhfX2EpIj4KICAgICAgICA8cGF0aCBmaWxsPSIjMDAwIiBkPSJNMjQgMEgwdjI0aDI0eiIvPgogICAgICAgIDxwYXRoIGZpbGw9IiM4RkZDRjMiIGQ9Ik0xMiA0djUuOTEybDUgMi4yMzZ6Ii8+CiAgICAgICAgPHBhdGggZmlsbD0iI0NBQkNGOCIgZD0ibTEyIDQtNSA4LjE0OCA1LTIuMjM2eiIvPgogICAgICAgIDxwYXRoIGZpbGw9IiNDQkE3RjUiIGQ9Ik0xMiAxNS45OFYyMGw1LTYuOTJ6Ii8+CiAgICAgICAgPHBhdGggZmlsbD0iIzc0QTBGMyIgZD0iTTEyIDIwdi00LjAybC01LTIuOXoiLz4KICAgICAgICA8cGF0aCBmaWxsPSIjQ0JBN0Y1IiBkPSJtMTIgMTUuMDQ4IDUtMi45LTUtMi4yMzZ6Ii8+CiAgICAgICAgPHBhdGggZmlsbD0iIzc0QTBGMyIgZD0ibTcgMTIuMTQ4IDUgMi45VjkuOTEyeiIvPgogICAgICAgIDxwYXRoIGZpbGw9IiMyMDI2OTkiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0ibTEyIDE1LjA0OC01LTIuOUwxMiA0bDUgOC4xNDh6bS00LjY2OC0zLjEzNiA0LjU4OC03LjQ3NnY1LjQzNnptLS4wNjguMjA0IDQuNjU2LTIuMDY4djQuNzY4em00LjgxNi0yLjA2OHY0Ljc2OGw0LjY1Mi0yLjd6bTAtLjE3NiA0LjU4OCAyLjA0LTQuNTg4LTcuNDc2eiIgY2xpcC1ydWxlPSJldmVub2RkIi8+CiAgICAgICAgPHBhdGggZmlsbD0iIzIwMjY5OSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJtMTIgMTUuOTE2LTUtMi44NEwxMiAyMGw1LTYuOTI0em0tNC40NC0yLjM0IDQuMzYgMi40OHYzLjU2em00LjUyIDIuNDh2My41Nmw0LjM2LTYuMDR6IiBjbGlwLXJ1bGU9ImV2ZW5vZGQiLz4KICAgIDwvZz4KICAgIDxkZWZzPgogICAgICAgIDxjbGlwUGF0aCBpZD0iRVRIX19hIj4KICAgICAgICAgICAgPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMGgyNHYyNEgweiIvPgogICAgICAgIDwvY2xpcFBhdGg+CiAgICA8L2RlZnM+Cjwvc3ZnPgo=", "SOL": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgZmlsbD0ibm9uZSIgdmlld0JveD0iMCAwIDI0IDI0IiBjbGFzcz0id2ViM2ljb25zIj4KICAgIDxnIGNsaXAtcGF0aD0idXJsKCNTT0xfX2EpIj4KICAgICAgICA8cGF0aCBmaWxsPSJ1cmwoI1NPTF9fYikiIGQ9Ik0yNCAwSDB2MjRoMjR6Ii8+CiAgICAgICAgPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTE3LjcgOC4zNTdhLjU1LjU1IDAgMCAxLS4zNjUuMTQ1SDQuNTE1Yy0uNDU1IDAtLjY4NS0uNTItLjM3LS44MjVsMi4xMDUtMi4wM2MuMS0uMDk1LjIzLS4xNS4zNjUtLjE1aDEyLjg3Yy40NiAwIC42ODUuNTI1LjM2NS44M3ptMCAxMC4wMDZjLS4xLjA5LS4yMy4xNC0uMzY1LjE0SDQuNTE1Yy0uNDU1IDAtLjY4NS0uNTE1LS4zNy0uODJsMi4xMDUtMi4wMzVjLjEtLjA5NS4yMy0uMTQ1LjM2NS0uMTQ1aDEyLjg3Yy40NiAwIC42ODUuNTIuMzY1LjgyNXptMC03LjcyYS41NS41NSAwIDAgMC0uMzY1LS4xNEg0LjUxNWMtLjQ1NSAwLS42ODUuNTE1LS4zNy44MmwyLjEwNSAyLjAzNWMuMS4wOS4yMy4xNDUuMzY1LjE0NWgxMi44N2MuNDYgMCAuNjg1LS41Mi4zNjUtLjgyNXoiLz4KICAgIDwvZz4KICAgIDxkZWZzPgogICAgICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iU09MX19iIiB4MT0iNCIgeDI9IjIwLjM4NCIgeTE9IjE1Ljg0MSIgeTI9IjE1LjE5MiIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICAgICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjNTk5REIwIi8+CiAgICAgICAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzQ3RjhDMyIvPgogICAgICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICAgICAgPGNsaXBQYXRoIGlkPSJTT0xfX2EiPgogICAgICAgICAgICA8cGF0aCBmaWxsPSIjZmZmIiBkPSJNMCAwaDI0djI0SDB6Ii8+CiAgICAgICAgPC9jbGlwUGF0aD4KICAgIDwvZGVmcz4KPC9zdmc+Cg==", "ZEC": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgZmlsbD0ibm9uZSIgdmlld0JveD0iMCAwIDI0IDI0IiBjbGFzcz0id2ViM2ljb25zIj4KICAgIDxnIGNsaXAtcGF0aD0idXJsKCNaRUNfX2EpIj4KICAgICAgICA8cGF0aCBmaWxsPSIjRUNCMjQ0IiBkPSJNMjQgMEgwdjI0aDI0eiIvPgogICAgICAgIDxwYXRoIGZpbGw9IiNmZmYiIGQ9Ik0xMS4yOCAxNC45NDdoNC45M3YyLjk0OGgtMi45NDdWMjBoLTIuNTI4di0yLjEwNUg3Ljc5di0yLjY3Nmw0LjkwNy02LjE2Nkg3Ljc5VjYuMTA1aDIuOTQ1VjRoMi41Mjh2Mi4xMDVoMi45NDh2Mi42NzZ6Ii8+CiAgICA8L2c+CiAgICA8ZGVmcz4KICAgICAgICA8Y2xpcFBhdGggaWQ9IlpFQ19fYSI+CiAgICAgICAgICAgIDxwYXRoIGZpbGw9IiNmZmYiIGQ9Ik0wIDBoMjR2MjRIMHoiLz4KICAgICAgICA8L2NsaXBQYXRoPgogICAgPC9kZWZzPgo8L3N2Zz4K", "HYPE": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgZmlsbD0ibm9uZSIgdmlld0JveD0iMCAwIDI0IDI0IiBjbGFzcz0id2ViM2ljb25zIj4KICAgIDxnIGNsaXAtcGF0aD0idXJsKCNoeXBlci1ldm1fX2EpIj4KICAgICAgICA8cGF0aCBmaWxsPSIjMDcyNzIzIiBkPSJNMjQgMEgwdjI0aDI0eiIvPgogICAgICAgIDxwYXRoIGZpbGw9IiM1MEQyQzEiIGQ9Ik0yMCAxMS45NDJhOSA5IDAgMCAxLS44IDMuNzk1Yy0uNzcyIDEuNzItMi42MiAzLjEyNy00LjMwOSAxLjYzLTEuMzc3LTEuMjItMS42MzItMy42OTgtMy42OTUtNC4wNi0yLjcyOS0uMzMzLTIuNzk1IDIuODU0LTQuNTc4IDMuMjE0LTEuOTg3LjQwNy0yLjY0Ni0yLjk2LTIuNjE3LTQuNDg4LjAzLTEuNTI5LjQzMy0zLjY3OCAyLjE2LTMuNjc4IDEuOTg3IDAgMi4xMjEgMy4wMzEgNC42NDQgMi44NjcgMi40OTgtLjE3MiAyLjU0Mi0zLjMyNSA0LjE3NC00LjY3NSAxLjQwOC0xLjE2NiAzLjA2NS0uMzExIDMuODk0IDEuMDkzLjc2OSAxLjI5OCAxLjEwNyAyLjgyMiAxLjEyNCA0LjMwMnoiLz4KICAgIDwvZz4KICAgIDxkZWZzPgogICAgICAgIDxjbGlwUGF0aCBpZD0iaHlwZXItZXZtX19hIj4KICAgICAgICAgICAgPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMGgyNHYyNEgweiIvPgogICAgICAgIDwvY2xpcFBhdGg+CiAgICA8L2RlZnM+Cjwvc3ZnPgo="};
-const logo=tk=>{tk=String(tk||'?').toUpperCase();const src=LOGOS[tk]||`https://cdn.jsdelivr.net/npm/cryptocurrency-icons@0.18.1/svg/color/${esc(tk.toLowerCase())}.svg`;return `<span class="lg" aria-hidden="true">${esc(tk[0])}<img alt="" src="${src}" onerror="this.remove()"></span>`};
+const logo=raw=>{raw=String(raw||'?');const eq=raw.includes(':'),tk=(eq?raw.split(':').pop():raw).toUpperCase();
+ const fu=(S.feed&&S.feed.url||'').replace(/\/$/,'');
+ const src=LOGOS[tk]&&!eq?LOGOS[tk]:fu?`${fu}/logo?kind=${eq?'equity':'crypto'}&tk=${encodeURIComponent(tk)}`:eq?'':`https://cdn.jsdelivr.net/npm/cryptocurrency-icons@0.18.1/svg/color/${esc(tk.toLowerCase())}.svg`;
+ return `<span class="lg" aria-hidden="true">${esc(tk[0]||'?')}${src?`<img alt="" loading="lazy" src="${src}" onerror="this.remove()">`:''}</span>`};
 const dec=p=>{const a=Math.abs(p);return a>=1000?1:a>=10?2:a>=1?3:a>=0.01?4:6};
 const fp=p=>{if(!isNum(p))return '-';p=+p;const a=Math.abs(p);return a>=1000?p.toLocaleString('en-US',{maximumFractionDigits:1}):a>=0.0001?p.toFixed(dec(p)):p.toPrecision(4)};
 const fu=v=>{if(!isNum(v))return '-';const a=Math.abs(v),s=v<0?'-':'';return s+'$'+(a>=1e12?(a/1e12).toFixed(2)+'T':a>=1e9?(a/1e9).toFixed(2)+'B':a>=1e6?(a/1e6).toFixed(2)+'M':a>=1e3?(a/1e3).toFixed(1)+'K':a.toFixed(0))};
@@ -846,7 +854,7 @@ async function runEngineEq(){
 }
 function eqTable(){if(!HIP.length)return '';const rows=HIP.slice(0,40);
  return `<div class="card"><div class="ch"><div><h2>${HIP.length} HIP-3 markets on Hyperliquid. ${esc(HIP[0].tk)} leads on volume.</h2><p>Equities, indices and other builder-deployed perps. Click one to open it. ${esc(usSession().label)}.</p></div></div>
- <div class="scroll"><table class="t"><thead><tr><th>Market</th><th>Price</th><th>24h</th><th>Funding 8h</th><th>Premium</th><th>OI</th><th>Volume 24h</th></tr></thead><tbody>${rows.map(x=>`<tr data-a="pick" data-v="${esc(x.id)}" style="cursor:pointer;${x.id===S.chart.eq?'background:var(--track)':''}"><td class="m">${logo(x.tk)} ${esc(x.tk)} <span class="mut">${esc(x.dex)}</span></td><td class="m">${fp(x.mark)}</td><td class="m ${sign(x.chg)}">${pct(x.chg,2)}</td><td class="m">${isNum(x.f8)?(x.f8*100).toFixed(4)+'%':'-'}</td><td class="m ${Math.abs(x.prem)>0.003?(x.prem>0?'dn':'up'):''}">${isNum(x.prem)?pct(x.prem*100,2):'-'}</td><td class="m">${fu(x.oi)}</td><td class="m">${fu(x.vol)}</td></tr>`).join('')}</tbody></table></div>
+ <div class="scroll"><table class="t"><thead><tr><th>Market</th><th>Price</th><th>24h</th><th>Funding 8h</th><th>Premium</th><th>OI</th><th>Volume 24h</th></tr></thead><tbody>${rows.map(x=>`<tr data-a="pick" data-v="${esc(x.id)}" style="cursor:pointer;${x.id===S.chart.eq?'background:var(--track)':''}"><td class="m">${logo(x.id)} ${esc(x.tk)} <span class="mut">${esc(x.dex)}</span></td><td class="m">${fp(x.mark)}</td><td class="m ${sign(x.chg)}">${pct(x.chg,2)}</td><td class="m">${isNum(x.f8)?(x.f8*100).toFixed(4)+'%':'-'}</td><td class="m ${Math.abs(x.prem)>0.003?(x.prem>0?'dn':'up'):''}">${isNum(x.prem)?pct(x.prem*100,2):'-'}</td><td class="m">${fu(x.oi)}</td><td class="m">${fu(x.vol)}</td></tr>`).join('')}</tbody></table></div>
  <p class="src">Source: Hyperliquid info API, metaAndAssetCtxs per HIP-3 dex · updates every minute</p></div>`}
 
 /* ---------- narrative + verdict ---------- */
@@ -916,7 +924,7 @@ const rowv=(k,v,d,cls='')=>`<div class="rv"><span class="rk">${k}</span><span cl
 const tagSt=(res)=>({pass:['Pass','up'],fail:['Fail','dn'],neutral:['Neutral','wn'],unknown:['Unchecked','mut']}[res]);
 function renderSide(){
  const el=$('#side');const e=E,coin=curId(),tkn=curTk();
- const head=`<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div class="row" style="gap:10px;flex-wrap:nowrap">${logo(tkn)}<div><div style="font-weight:600;font-size:18px;line-height:1.1">${esc(tkn)}${isEq()?` <span class="tag" style="font-size:10px;padding:3px 6px">${esc(coin.split(':')[0])}</span>`:''}</div><div class="m note" id="sidePx">${e&&e.px&&e.id===coin?fp(e.px)+' · <span class="'+sign(e.chg24)+'">'+pct(e.chg24*100)+'</span> 24h':'Perp engine'}</div></div></div>${seg([['long','Long'],['short','Short']],S.engine.side,'eside')}</div>
+ const head=`<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div class="row" style="gap:10px;flex-wrap:nowrap">${logo(isEq()?coin:tkn)}<div><div style="font-weight:600;font-size:18px;line-height:1.1">${esc(tkn)}${isEq()?` <span class="tag" style="font-size:10px;padding:3px 6px">${esc(coin.split(':')[0])}</span>`:''}</div><div class="m note" id="sidePx">${e&&e.px&&e.id===coin?fp(e.px)+' · <span class="'+sign(e.chg24)+'">'+pct(e.chg24*100)+'</span> 24h':'Perp engine'}</div></div></div>${seg([['long','Long'],['short','Short']],S.engine.side,'eside')}</div>
  <div class="hzr">${seg([['swing','Swing'],['scalp','Scalp']],S.engine.horizon,'ehz')}<span class="m note">${hzOf().note}</span></div>`;
  if(!e||e.id!==coin){el.innerHTML=head+`<p class="i2" style="margin-top:18px">${e&&e.loading?'Running checks…':'Pick a coin to run the checks.'}</p>`;placeFills();return}
  if(e.err){el.innerHTML=head+`<div class="banner" style="margin-top:18px"><span class="dot"></span>${esc(e.err)}</div><p class="note">Inside the Claude viewer every outside request is blocked. Download the HTML from the Data tab and open it in your browser.</p><button class="btn s" data-a="run">Retry</button>`;placeFills();return}
@@ -1109,12 +1117,14 @@ function drawPlan(){
 function renderChartBar(){
  $('#symIn').value=curTk();$('#symIn').placeholder=isEq()?'TSLA':'COIN';$('#lvTog').checked=!!S.chart.levels;
  $('#clsSeg').innerHTML=seg([['crypto','Crypto'],['equity','Equities']],S.chart.cls,'cls');
- let chips;
- if(isEq()){const top=HIP.slice(0,8);if(S.chart.eq&&!top.some(x=>x.id===S.chart.eq)){const cur=HIP.find(x=>x.id===S.chart.eq);if(cur)top.unshift(cur)}
-  chips=top.length?top.map(x=>`<button class="chip ${x.id===S.chart.eq?'on':''}" data-a="pick" data-v="${esc(x.id)}" title="${esc(x.id)}">${logo(x.tk)}${esc(x.tk)}<span class="${isNum(x.chg)?sign(x.chg):'mut'}">${isNum(x.chg)?pct(x.chg,1):''}</span></button>`).join(''):'<span class="note">Loading HIP-3 markets…</span>';}
- else{const tks=[...new Set((S.chart.quick||DEF.chart.quick).map(coinOf))].filter(Boolean);
-  chips=tks.map(t=>{const c=CHG[t];return `<button class="chip ${t===curId()?'on':''}" data-a="pick" data-v="${esc(t)}">${logo(t)}${esc(t)}<span class="${isNum(c)?sign(c):'mut'}" id="chg-${esc(t)}">${isNum(c)?pct(c,1):''}</span></button>`}).join('');}
- $('#chips').innerHTML=chips;
+ let chips;const sl=$('#chips').scrollLeft,prevKey=$('#chips').dataset.k;
+ const chip=(v,label,id,c,title)=>`<button class="chip ${id===curId()?'on':''}" data-a="pick" data-v="${esc(v)}" title="${esc(title||label)}">${logo(id)}${esc(label)}<span class="${isNum(c)?sign(c):'mut'}" id="chg-${esc(id).replace(/[^A-Za-z0-9]/g,'_')}">${isNum(c)?pct(c,1):''}</span></button>`;
+ if(isEq()){chips=HIP.length?HIP.map(x=>chip(x.id,x.tk,x.id,x.chg,x.id)).join(''):'<span class="note">Loading HIP-3 markets…</span>'}
+ else{const tks=[...new Set([...(S.chart.quick||DEF.chart.quick).map(coinOf),...TOPC,curId()])].filter(Boolean);
+  chips=tks.map(t=>chip(t,t,t,CHG[t])).join('')}
+ const key=S.chart.cls+'|'+(isEq()?HIP.length:TOPC.length);
+ $('#chips').innerHTML=chips;$('#chips').dataset.k=key;
+ if(prevKey===key)$('#chips').scrollLeft=sl;else{const on=$('#chips .chip.on');if(on)$('#chips').scrollLeft=Math.max(0,on.offsetLeft-40)}
  $('#ivSeg').innerHTML=seg(IVS,S.chart.iv,'iv');placeFills();
 }
 function resolveEq(v){v=String(v||'').trim();if(!v)return null;if(v.includes(':')){const [d,t]=v.split(':');return d.toLowerCase()+':'+t.toUpperCase()}
@@ -1125,8 +1135,14 @@ function openCoin(c){
  save();renderChartBar();if(E&&E.id!==curId())E=null;renderSide();renderTradeMore();loadChart();runEngine()}
 /* ---------- quick-pick 24h change ---------- */
 const CHG={};
-async function pullChg(){if(document.hidden)return;try{const a=await j(`${FA}/fapi/v1/ticker/24hr`);const m=new Map(a.map(x=>[x.symbol,+x.priceChangePercent]));
- (S.chart.quick||DEF.chart.quick).map(coinOf).forEach(t=>{const v=m.has(t+'USDT')?m.get(t+'USDT'):m.get('1000'+t+'USDT');if(isNum(v)){CHG[t]=v;const el=document.getElementById('chg-'+t);if(el){el.textContent=pct(v,1);el.className=sign(v)}}})}catch(e){}}
+let TOPC=[];
+const NOT_COINS=/^(USDC|FDUSD|TUSD|USDP|DAI|BUSD|EUR|GBP|TRY|BRL|XAU|XAG|PAXG)/;
+async function pullChg(){if(document.hidden)return;try{const a=await j(`${FA}/fapi/v1/ticker/24hr`);
+ const perps=a.filter(x=>/USDT$/.test(x.symbol)).map(x=>({t:x.symbol.replace(/USDT$/,'').replace(/^1000+/,''),c:+x.priceChangePercent,v:+x.quoteVolume})).filter(x=>x.t&&!NOT_COINS.test(x.t)&&!/_/.test(x.t));
+ perps.forEach(x=>{if(!(x.t in CHG)||x.v>0)CHG[x.t]=x.c});
+ const top=perps.sort((p,q)=>q.v-p.v).slice(0,30).map(x=>x.t);const changed=top.join()!==TOPC.join();TOPC=top;
+ if(changed&&!isEq())renderChartBar();
+ else Object.keys(CHG).forEach(t=>{const el=document.getElementById('chg-'+t.replace(/[^A-Za-z0-9]/g,'_'));if(el){el.textContent=pct(CHG[t],1);el.className=sign(CHG[t])}})}catch(e){}}
 /* ---------- feed ---------- */
 async function pullFeed(manual){
  const u=(S.feed.url||'').replace(/\/$/,'');if(!u){if(manual)flash('#feedMsg','Add a URL first.');return}
@@ -1194,6 +1210,7 @@ function act(a,d,el){
  case 'enarr':S.engine.narrMode=d.v;save();renderInputs();placeFills();renderSide();renderTradeMore();break;
  case 'iv':if(S.chart.iv!==d.v){S.chart.iv=d.v;save();renderChartBar();loadChart()}break;
  case 'pick':openCoin(d.v);break;
+ case 'chipscroll':{const c=$('#chips');c.scrollBy({left:(+d.v)*Math.max(200,c.clientWidth*0.8)});break}
  case 'cls':if(S.chart.cls!==d.v){S.chart.cls=d.v;save();E=null;if(d.v==='equity'&&!S.chart.eq){loadHip3().then(h=>{if(h.length&&!S.chart.eq){S.chart.eq=h[0].id;save()}renderChartBar();renderSide();loadChart();runEngine()}).catch(()=>{renderChartBar();loadChart()});renderChartBar();renderSide();renderTradeMore();break}renderChartBar();renderSide();renderTradeMore();loadChart();runEngine()}break;
  case 'run':runEngine();break;
  case 'tradeSel':{const x=S.watch.crypto.find(w=>w[0]===S.sel);if(x){setTab('trade');openCoin(x[2])}break}
@@ -1231,6 +1248,7 @@ document.addEventListener('change',e=>{if(e.target.id==='presetSel'){const r=REG
  onField(e)});
 addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(h&&h!==S.tab)setTab(h)});
 const rz=new ResizeObserver(()=>placeFills());rz.observe(document.body);
+$('#chips').addEventListener('wheel',e=>{const c=e.currentTarget;if(Math.abs(e.deltaY)>Math.abs(e.deltaX)&&c.scrollWidth>c.clientWidth){c.scrollLeft+=e.deltaY;e.preventDefault()}},{passive:false});
 
 /* ---------- boot ---------- */
 function start(d){if(d&&(d.v===1||d.v===2))S=merge(clone(DEF),d);const h=location.hash.slice(1);if(TABS.some(x=>x[0]===h))S.tab=h;
