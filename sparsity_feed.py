@@ -304,7 +304,8 @@ HL_INFO = "https://api.hyperliquid.xyz/info"
 LB_URL = "https://stats-data.hyperliquid.xyz/Mainnet/leaderboard"
 LB_FILE = Path(os.environ.get("SPARSITY_DATA", Path(__file__).parent)) / "hl_leaderboard.json"
 PAGE = Path(__file__).with_name("sparsity-perps.html")
-HLSNAP = {"status": "starting", "at": None, "positions": [], "cohort": [], "prev": {}, "error": ""}
+HLSNAP = {"status": "starting", "at": None, "positions": [], "cohort": [], "prev": {}, "error": "",
+          "progress": None, "partial": False, "scanning": False}
 
 
 def win(row, name):
@@ -316,7 +317,8 @@ def win(row, name):
 
 def load_leaderboard():
     if not LB_FILE.exists() or time.time() - LB_FILE.stat().st_mtime > 86400:
-        HLSNAP["status"] = "downloading leaderboard"
+        if not HLSNAP["positions"]:
+            HLSNAP["status"] = "downloading leaderboard"
         LB_FILE.write_bytes(get(LB_URL, 180))
     data = json.loads(LB_FILE.read_text())
     return data.get("leaderboardRows", data) if isinstance(data, dict) else data
@@ -362,40 +364,111 @@ def norm(c):
     return c[1:].upper() if c.startswith("k") and c[1:].isupper() else c.upper()
 
 
-def scan_once():
-    cohort = pick_cohort(load_leaderboard(), COHORT)
-    dexes = hl_dexes()
-    pos = []
-    HLSNAP["status"] = "scanning %d wallets on %d dexes" % (len(cohort), len(dexes))
-    for t in cohort:
-      for dex in dexes:
+class Bucket:
+    """Spaces calls out so all threads together stay under Hyperliquid's 1,200 weight/min per IP."""
+    def __init__(self, per_sec):
+        self.gap, self.next, self.lock = 1.0 / per_sec, 0.0, threading.Lock()
+
+    def wait(self):
+        with self.lock:
+            now = time.time()
+            self.next = max(self.next + self.gap, now)
+            delay = self.next - now
+        if delay > 0:
+            time.sleep(delay)
+
+
+HL_BUCKET = Bucket(float(os.environ.get("SPARSITY_HL_RPS", "8")))  # clearinghouseState weighs 2, so 8/s = 960/min
+
+
+def hl_post(obj):
+    for attempt in range(3):
+        HL_BUCKET.wait()
         try:
-            st = post(HL_INFO, {"type": "clearinghouseState", "user": t["addr"], "dex": dex})
-        except Exception:
-            time.sleep(1)
-            continue
-        for ap in st.get("assetPositions") or []:
-            p = ap.get("position") or {}
+            return post(HL_INFO, obj)
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                time.sleep(5 * (attempt + 1))
+                continue
+            raise
+    raise RuntimeError("rate limited")
+
+
+def active_dexes(max_dexes=int(os.environ.get("SPARSITY_HL_DEXES", "6")), min_oi=1_000_000):
+    """Main dex plus the HIP-3 dexes that actually have open interest, biggest first."""
+    def f():
+        ranked = []
+        for dex in hl_dexes()[1:]:
             try:
-                szi = float(p.get("szi") or 0)
-            except ValueError:
+                meta, ctxs = hl_post({"type": "metaAndAssetCtxs", "dex": dex})
+                oi = sum(float(c.get("openInterest") or 0) * float(c.get("markPx") or 0) for c in ctxs)
+            except Exception:
                 continue
-            if not szi:
-                continue
-            lev = p.get("leverage") or {}
-            c = p.get("coin") or ""
-            if dex and ":" not in c:
-                c = dex + ":" + c
-            pos.append({"addr": t["addr"], "name": t["name"], "rank": t["rank"], "pnl_30d": t["pnl_30d"],
-                        "coin": norm(c), "dex": dex, "side": "long" if szi > 0 else "short",
-                        "size": abs(szi), "notional": float(p.get("positionValue") or 0),
-                        "entry": float(p.get("entryPx") or 0),
-                        "liq": float(p["liquidationPx"]) if p.get("liquidationPx") else None,
-                        "upnl": float(p.get("unrealizedPnl") or 0),
-                        "lev": lev.get("value"), "lev_type": lev.get("type")})
-        time.sleep(0.12)  # ~2 weight per call, stays under the 1,200 weight/min IP budget
-    prev = {c: v["net"] for c, v in aggregate_all(HLSNAP["positions"]).items()} if HLSNAP["positions"] else {}
-    HLSNAP.update(positions=pos, cohort=cohort, at=time.time(), prev=prev, status="live", error="")
+            if oi >= min_oi:
+                ranked.append((oi, dex))
+        ranked.sort(reverse=True)
+        return [""] + [d for _, d in ranked[:max_dexes]]
+    try:
+        return cached("hl:active_dexes", 3600, f)
+    except Exception:
+        return [""]
+
+
+def wallet_positions(t, dex):
+    st = hl_post({"type": "clearinghouseState", "user": t["addr"], "dex": dex})
+    out = []
+    for ap in st.get("assetPositions") or []:
+        p = ap.get("position") or {}
+        try:
+            szi = float(p.get("szi") or 0)
+        except ValueError:
+            continue
+        if not szi:
+            continue
+        lev = p.get("leverage") or {}
+        c = p.get("coin") or ""
+        if dex and ":" not in c:
+            c = dex + ":" + c
+        out.append({"addr": t["addr"], "name": t["name"], "rank": t["rank"], "pnl_30d": t["pnl_30d"],
+                    "coin": norm(c), "dex": dex, "side": "long" if szi > 0 else "short",
+                    "size": abs(szi), "notional": float(p.get("positionValue") or 0),
+                    "entry": float(p.get("entryPx") or 0),
+                    "liq": float(p["liquidationPx"]) if p.get("liquidationPx") else None,
+                    "upnl": float(p.get("unrealizedPnl") or 0),
+                    "lev": lev.get("value"), "lev_type": lev.get("type")})
+    return out
+
+
+def scan_once():
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    cohort = pick_cohort(load_leaderboard(), COHORT)
+    dexes = active_dexes()
+    jobs = [(t, d) for t in cohort for d in dexes]
+    first = not HLSNAP["positions"]
+    pos, done, errors = [], 0, 0
+    HLSNAP.update(scanning=True, progress="0/%d" % len(jobs), dexes=dexes)
+    if first:
+        HLSNAP["status"] = "scanning 0/%d wallets" % len(cohort)
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        futs = [ex.submit(wallet_positions, t, d) for t, d in jobs]
+        for fu in as_completed(futs):
+            done += 1
+            try:
+                pos.extend(fu.result())
+            except Exception:
+                errors += 1
+            HLSNAP["progress"] = "%d/%d" % (done, len(jobs))
+            if first and done % 60 == 0:  # first run: publish partial results so the page is not empty
+                HLSNAP.update(positions=list(pos), cohort=cohort, at=time.time(), status="live",
+                              partial=True, error="")
+            if first and HLSNAP["status"] != "live":
+                HLSNAP["status"] = "scanning %d/%d wallets" % (done * len(cohort) // max(len(jobs), 1), len(cohort))
+    if errors > len(jobs) // 2:
+        raise RuntimeError("%d of %d wallet calls failed" % (errors, len(jobs)))
+    prev = {c: v["net"] for c, v in aggregate_all(HLSNAP["positions"]).items()} \
+        if HLSNAP["positions"] and not HLSNAP.get("partial") else HLSNAP.get("prev", {})
+    HLSNAP.update(positions=pos, cohort=cohort, at=time.time(), prev=prev, status="live", error="",
+                  partial=False, scanning=False, errors=errors)
 
 
 OIH = {}
@@ -406,7 +479,7 @@ def oi_sample():
     now = time.time()
     for dex in hl_dexes():
         try:
-            meta, ctxs = post(HL_INFO, {"type": "metaAndAssetCtxs", "dex": dex})
+            meta, ctxs = hl_post({"type": "metaAndAssetCtxs", "dex": dex})
         except Exception:
             continue
         for a, cx in zip(meta.get("universe") or [], ctxs):
@@ -422,7 +495,6 @@ def oi_sample():
             cut = now - 21 * 86400
             while arr and arr[0][0] < cut:
                 arr.pop(0)
-        time.sleep(0.3)
     try:
         OI_FILE.write_text(json.dumps(OIH))
     except Exception:
@@ -487,6 +559,7 @@ def hl_coin(coin):
     a["net_change"] = a["net"] - prev if prev is not None else None
     top = sorted(ps, key=lambda p: -p["notional"])[:10]
     return dict(a, coin=coin, status=HLSNAP["status"], at=HLSNAP["at"], cohort=len(HLSNAP["cohort"]),
+                progress=HLSNAP.get("progress"), partial=HLSNAP.get("partial", False),
                 holders=len({p["addr"] for p in ps}), top=top)
 
 
@@ -496,6 +569,8 @@ def hl_top():
     tot_l = sum(r["long_notional"] for r in rows)
     tot_s = sum(r["short_notional"] for r in rows)
     return {"status": HLSNAP["status"], "at": HLSNAP["at"], "cohort": len(HLSNAP["cohort"]),
+            "progress": HLSNAP.get("progress"), "partial": HLSNAP.get("partial", False),
+            "dexes": HLSNAP.get("dexes"),
             "wallets_in_market": len({p["addr"] for p in HLSNAP["positions"]}),
             "total_long": tot_l, "total_short": tot_s,
             "most_long": sorted(rows, key=lambda r: -r["net"])[:10],
