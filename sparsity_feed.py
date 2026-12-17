@@ -10,7 +10,8 @@ Endpoints
   GET /macro                       readings + geo/equity/macro headline scores
   GET /narrative?coin=ENA          coin headline count, sentiment, flags
   GET /fundamentals?coin=ENA       DefiLlama TVL, fees, revenue + CoinGecko supply, FDV
-  GET /hl?coin=ENA                 positioning of the top Hyperliquid traders in one coin
+  GET /hl?coin=ENA                 top traders of that coin (by realized PnL in it, found from its trade
+                                   tape) plus what the overall top HL wallets hold in it
   GET /hl/top                      what the top Hyperliquid traders hold across coins
   GET /hl/oi?coin=xyz:TSLA         open interest history the feed recorded (HL has no OI history API)
   Equities: pass HIP-3 names like xyz:TSLA. Fundamentals then come from SEC filings,
@@ -348,7 +349,7 @@ def pick_cohort(rows, n):
 def hl_dexes():
     """Main dex ("") plus every HIP-3 builder dex, where equity perps live."""
     def f():
-        res = post(HL_INFO, {"type": "perpDexs"})
+        res = hl_post({"type": "perpDexs"}, 20)
         return [""] + [d["name"] for d in res if isinstance(d, dict) and d.get("name")]
     try:
         return cached("hl:dexes", 3600, f)
@@ -366,25 +367,26 @@ def norm(c):
 
 
 class Bucket:
-    """Spaces calls out so all threads together stay under Hyperliquid's 1,200 weight/min per IP."""
-    def __init__(self, per_sec):
-        self.gap, self.next, self.lock = 1.0 / per_sec, 0.0, threading.Lock()
+    """Spaces calls by their Hyperliquid weight so every thread together stays under the
+    1,200 weight/min per IP budget. clearinghouseState weighs 2, most other info calls 20."""
+    def __init__(self, per_min):
+        self.unit, self.next, self.lock = 60.0 / per_min, 0.0, threading.Lock()
 
-    def wait(self):
+    def wait(self, weight):
         with self.lock:
             now = time.time()
-            self.next = max(self.next + self.gap, now)
-            delay = self.next - now
+            self.next = max(self.next, now) + weight * self.unit
+            delay = self.next - now - weight * self.unit
         if delay > 0:
             time.sleep(delay)
 
 
-HL_BUCKET = Bucket(float(os.environ.get("SPARSITY_HL_RPS", "8")))  # clearinghouseState weighs 2, so 8/s = 960/min
+HL_BUCKET = Bucket(float(os.environ.get("SPARSITY_HL_WEIGHT", "1000")))
 
 
-def hl_post(obj):
+def hl_post(obj, weight=2):
     for attempt in range(3):
-        HL_BUCKET.wait()
+        HL_BUCKET.wait(weight)
         try:
             return post(HL_INFO, obj)
         except urllib.error.HTTPError as e:
@@ -401,7 +403,7 @@ def active_dexes(max_dexes=int(os.environ.get("SPARSITY_HL_DEXES", "6")), min_oi
         ranked = []
         for dex in hl_dexes()[1:]:
             try:
-                meta, ctxs = hl_post({"type": "metaAndAssetCtxs", "dex": dex})
+                meta, ctxs = hl_post({"type": "metaAndAssetCtxs", "dex": dex}, 20)
                 oi = sum(float(c.get("openInterest") or 0) * float(c.get("markPx") or 0) for c in ctxs)
             except Exception:
                 continue
@@ -480,7 +482,7 @@ def oi_sample():
     now = time.time()
     for dex in hl_dexes():
         try:
-            meta, ctxs = hl_post({"type": "metaAndAssetCtxs", "dex": dex})
+            meta, ctxs = hl_post({"type": "metaAndAssetCtxs", "dex": dex}, 20)
         except Exception:
             continue
         for a, cx in zip(meta.get("universe") or [], ctxs):
@@ -519,7 +521,7 @@ def scan_loop():
     while True:
         try:
             scan_once()
-            time.sleep(300)
+            time.sleep(600)
         except Exception as e:
             HLSNAP.update(status="error", error=str(e))
             time.sleep(60)  # retry sooner after a failed scan
@@ -550,6 +552,175 @@ def aggregate_all(positions):
 
 def coin_key(c):
     return norm(c)
+
+
+# ---------- top traders per asset ----------
+# Hyperliquid has no per-market leaderboard. For every coin you open, the feed watches its trade
+# tape to learn which wallets trade it, scores the most active ones by realized PnL in that coin
+# (from their fills), and reads the current positions of the best 25.
+WATCH, TAPE, TIDS, ASSET, FILLS = {}, {}, {}, {}, {}
+TOP_N = 25
+
+
+def watch(coin):
+    if coin:
+        WATCH[coin] = time.time()
+
+
+def watched(limit=6, hours=3):
+    cut = time.time() - hours * 3600
+    return [c for c, t in sorted(WATCH.items(), key=lambda x: -x[1]) if t > cut][:limit]
+
+
+def tape_poll(coin):
+    trades = hl_post({"type": "recentTrades", "coin": coin}, 20) or []
+    book = TAPE.setdefault(coin, {})
+    seen = TIDS.setdefault(coin, set())
+    for t in trades:
+        tid = t.get("tid") or t.get("hash")
+        if tid in seen:
+            continue
+        seen.add(tid)
+        try:
+            ntl = float(t["px"]) * float(t["sz"])
+        except (KeyError, ValueError):
+            continue
+        for addr in t.get("users") or []:
+            row = book.setdefault(addr, [0.0, 0])
+            row[0] += ntl
+            row[1] = int(t.get("time") or 0)
+    if len(seen) > 5000:
+        TIDS[coin] = set(list(seen)[-2000:])
+    if len(book) > 6000:
+        keep = sorted(book.items(), key=lambda x: -x[1][0])[:4000]
+        TAPE[coin] = dict(keep)
+
+
+def tape_loop():
+    while True:
+        for coin in watched():
+            try:
+                tape_poll(coin)
+            except Exception:
+                pass
+        time.sleep(10)
+
+
+def lb_map():
+    def f():
+        out = {}
+        for r in load_leaderboard():
+            a = r.get("ethAddress")
+            if not a:
+                continue
+            try:
+                out[a.lower()] = {"pnl_30d": float(win(r, "month").get("pnl") or 0),
+                                  "pnl_all": float(win(r, "allTime").get("pnl") or 0),
+                                  "account": float(r.get("accountValue") or 0), "name": r.get("displayName")}
+            except (TypeError, ValueError):
+                continue
+        return out
+    try:
+        return cached("hl:lbmap", 3600, f)
+    except Exception:
+        return {}
+
+
+def coin_pnl(addr, coin):
+    """Realized PnL, fill count and volume in one coin, from the wallet's last 2,000 fills."""
+    hit = FILLS.get(addr)
+    if not hit or time.time() - hit[0] > 3600:
+        fills = hl_post({"type": "userFills", "user": addr}, 20) or []
+        hit = (time.time(), fills)
+        FILLS[addr] = hit
+        if len(FILLS) > 3000:
+            for k in sorted(FILLS, key=lambda k: FILLS[k][0])[:1000]:
+                FILLS.pop(k, None)
+    mine = [f for f in hit[1] if norm(f.get("coin") or "") == coin]
+    if not mine:
+        return 0.0, 0, 0.0, None
+    pnl = sum(float(f.get("closedPnl") or 0) - float(f.get("fee") or 0) for f in mine)
+    vol = sum(float(f.get("px") or 0) * float(f.get("sz") or 0) for f in mine)
+    return pnl, len(mine), vol, min(int(f.get("time") or 0) for f in mine)
+
+
+def asset_scan(coin):
+    from concurrent.futures import ThreadPoolExecutor
+    dex = coin.split(":")[0] if ":" in coin else ""
+    tape = TAPE.get(coin, {})
+    cands = [a for a, _ in sorted(tape.items(), key=lambda x: -x[1][0])[:120]]
+    cands += [p["addr"] for p in HLSNAP["positions"] if p["coin"] == coin]
+    cands = list(dict.fromkeys(a.lower() for a in cands))[:160]
+    if not cands:
+        ASSET[coin] = {"status": "collecting", "at": time.time(), "seen": 0}
+        return
+    lbm = lb_map()
+
+    def pos_of(addr):
+        st = hl_post({"type": "clearinghouseState", "user": addr, "dex": dex})
+        for ap in st.get("assetPositions") or []:
+            p = ap.get("position") or {}
+            c = p.get("coin") or ""
+            if dex and ":" not in c:
+                c = dex + ":" + c
+            if norm(c) != coin:
+                continue
+            szi = float(p.get("szi") or 0)
+            if not szi:
+                return None
+            lev = p.get("leverage") or {}
+            return {"side": "long" if szi > 0 else "short", "size": abs(szi),
+                    "notional": float(p.get("positionValue") or 0), "entry": float(p.get("entryPx") or 0),
+                    "liq": float(p["liquidationPx"]) if p.get("liquidationPx") else None,
+                    "upnl": float(p.get("unrealizedPnl") or 0), "lev": lev.get("value")}
+        return None
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        positions = dict(zip(cands, ex.map(lambda a: _safe(pos_of, a), cands)))
+    # fills are the expensive part: score the 50 most relevant wallets
+    rel = sorted(cands, key=lambda a: -((positions.get(a) or {}).get("notional", 0) + tape.get(a, [0])[0]))[:50]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        scores = dict(zip(rel, ex.map(lambda a: _safe(coin_pnl, a, coin), rel)))
+    traders = []
+    for a in cands:
+        pos = positions.get(a)
+        sc = scores.get(a)
+        lb = lbm.get(a, {})
+        row = {"addr": a, "name": lb.get("name"), "pnl_30d": lb.get("pnl_30d"), "account": lb.get("account"),
+               "traded": tape.get(a, [0])[0], "coin_pnl": sc[0] if sc else None,
+               "coin_fills": sc[1] if sc else None, "coin_vol": sc[2] if sc else None}
+        if pos:
+            row.update(pos)
+        traders.append(row)
+    scored = [t for t in traders if t["coin_pnl"] is not None and t["coin_fills"]]
+    top = sorted([t for t in scored if t["coin_pnl"] > 0], key=lambda t: -t["coin_pnl"])[:TOP_N]
+    worst = sorted([t for t in scored if t["coin_pnl"] < 0], key=lambda t: t["coin_pnl"])[:TOP_N]
+    for i, t in enumerate(top):
+        t["asset_rank"] = i + 1
+    holders = [t for t in traders if t.get("side")]
+    prev = ASSET.get(coin, {})
+    a_top, a_worst, a_all = agg([t for t in top if t.get("side")]), agg([t for t in worst if t.get("side")]), agg(holders)
+    if prev.get("top_agg"):
+        a_top["net_change"] = a_top["net"] - prev["top_agg"]["net"]
+    ASSET[coin] = {"status": "live", "at": time.time(), "coin": coin, "seen": len(tape), "checked": len(cands),
+                   "scored": len(scored), "top_n": len(top), "top_agg": a_top, "worst_agg": a_worst, "all_agg": a_all,
+                   "top": top[:12], "biggest": sorted(holders, key=lambda t: -t["notional"])[:8]}
+
+
+def _safe(fn, *a):
+    try:
+        return fn(*a)
+    except Exception:
+        return None
+
+
+def asset_loop():
+    while True:
+        for coin in watched():
+            age = time.time() - ASSET.get(coin, {}).get("at", 0)
+            if age > 120 or ASSET.get(coin, {}).get("status") != "live":
+                _safe(asset_scan, coin)
+        time.sleep(5)
 
 
 def hl_coin(coin):
@@ -920,8 +1091,11 @@ class H(BaseHTTPRequestHandler):
                 d = cached("fund:" + norm(coin), 600, lambda: fundamentals(coin, warn))
                 return self._send(200, dict(d, warnings=warn))
             if u.path == "/hl":
-                coin = (qs.get("coin") or [""])[0]
-                return self._send(200, hl_coin(coin))
+                coin = norm(re.sub(r"[^A-Za-z0-9:]", "", (qs.get("coin") or [""])[0]))
+                watch(coin)
+                out = hl_coin(coin)
+                out["asset"] = ASSET.get(coin) or {"status": "collecting", "seen": len(TAPE.get(coin, {}))}
+                return self._send(200, out)
             if u.path == "/hl/oi":
                 return self._send(200, {"coin": norm((qs.get("coin") or [""])[0]),
                                         "points": OIH.get(norm((qs.get("coin") or [""])[0]), [])})
@@ -947,6 +1121,8 @@ if __name__ == "__main__":
     print("Scanning the top %d Hyperliquid wallets by 30d PnL every 5 minutes" % COHORT)
     threading.Thread(target=scan_loop, daemon=True).start()
     threading.Thread(target=oi_loop, daemon=True).start()
+    threading.Thread(target=tape_loop, daemon=True).start()
+    threading.Thread(target=asset_loop, daemon=True).start()
     url = "http://127.0.0.1:%d/" % PORT
     if PAGE.exists():
         print("Open %s in your browser" % url)

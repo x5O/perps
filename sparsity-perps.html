@@ -153,7 +153,8 @@ details.sec summary::-webkit-details-marker{display:none}
 .rd{grid-column:1/-1;font-size:13px;color:var(--ink2);line-height:1.45}
 .seg-wrap{margin:2px 0 8px}.seg-wrap .seg button{padding:6px 9px;font-size:12px;min-height:30px}
 .side .hl{font-size:13px;padding:6px 0}
-.tpr{display:grid;grid-template-columns:14px 34px 1fr 1.2fr 1fr 30px;gap:6px;font:12px/1.9 var(--mono);font-variant-numeric:tabular-nums;border-top:1px solid var(--track)}
+.tpr.th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.tpr{display:grid;grid-template-columns:14px 22px 1.1fr 1fr 1fr 1fr;gap:6px;font:12px/1.9 var(--mono);font-variant-numeric:tabular-nums;border-top:1px solid var(--track)}
 .sr{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:4px 10px;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--rule);font-size:14px}
 .sr:last-child{border-bottom:0}
 .sr .d{grid-column:2/4;color:var(--ink2);font-size:13px}
@@ -901,7 +902,8 @@ function engineText(e,c,vd){
   ...(e.fund&&e.fund.kind==='equity'?[`Fundamentals: MC ${fu(e.fund.mcap)}, revenue TTM ${fu(e.fund.rev_ttm)}${isNum(e.fund.rev_yoy_pct)?' ('+pct(e.fund.rev_yoy_pct,0)+' YoY)':''}, P/E ${isNum(e.fund.pe)?e.fund.pe.toFixed(1)+'x':'n/a'}, P/S ${isNum(e.fund.ps)?e.fund.ps.toFixed(1)+'x':'n/a'}, FCF yield ${isNum(e.fund.fcf_yield_pct)?e.fund.fcf_yield_pct.toFixed(1)+'%':'n/a'}`]:[]),
   ...(e.cls==='equity'&&e.ses?[`Session: ${e.ses.label}, perp ${pct(e.prem*100,2)} vs oracle`]:[]),
   ...(e.fund&&e.fund.ratios?[`Fundamentals: MC ${fu(e.fund.mcap)}, FDV ${fu(e.fund.fdv)}, TVL ${fu(e.fund.tvl||e.fund.chain_tvl)}, fees ${e.fund.ratios.fees_annual?fu(e.fund.ratios.fees_annual)+'/yr':'n/a'}, P/S ${isNum(e.fund.ratios.p_rev)?e.fund.ratios.p_rev.toFixed(1)+'x':'n/a'}`]:[]),
-  ...(e.hlc&&e.hlc.status==='live'&&(e.hlc.longs+e.hlc.shorts)?[`HL top traders: ${e.hlc.long_pct.toFixed(0)}% long by notional, ${e.hlc.longs}L/${e.hlc.shorts}S, S/L ${e.hlc.sl_ratio_notional!=null?e.hlc.sl_ratio_notional.toFixed(2):'n/a'}, avg entry L ${fp(e.hlc.avg_entry_long)} S ${fp(e.hlc.avg_entry_short)}`]:[]),
+  ...(e.hlc&&e.hlc.asset&&e.hlc.asset.status==='live'&&e.hlc.asset.top_agg&&(e.hlc.asset.top_agg.longs+e.hlc.asset.top_agg.shorts)?[`Best ${e.coin} traders (top ${e.hlc.asset.top_n} by ${e.coin} PnL): ${e.hlc.asset.top_agg.long_pct.toFixed(0)}% long, ${e.hlc.asset.top_agg.longs}L/${e.hlc.asset.top_agg.shorts}S, S/L ${e.hlc.asset.top_agg.sl_ratio_notional!=null?e.hlc.asset.top_agg.sl_ratio_notional.toFixed(2):'n/a'}, avg entry L ${fp(e.hlc.asset.top_agg.avg_entry_long)} S ${fp(e.hlc.asset.top_agg.avg_entry_short)}`]:[]),
+  ...(e.hlc&&e.hlc.status==='live'&&(e.hlc.longs+e.hlc.shorts)?[`HL top 150 overall: ${e.hlc.long_pct.toFixed(0)}% long by notional, ${e.hlc.longs}L/${e.hlc.shorts}S, S/L ${e.hlc.sl_ratio_notional!=null?e.hlc.sl_ratio_notional.toFixed(2):'n/a'}, avg entry L ${fp(e.hlc.avg_entry_long)} S ${fp(e.hlc.avg_entry_short)}`]:[]),
   ...(e.topP&&e.topP.length?[`Binance top traders L/S ${e.topP.at(-1).toFixed(2)}, all accounts ${e.lsr?e.lsr.toFixed(2):'n/a'}`]:[]),
   '',`Context for a ${e.side}`,...vd.wd.map(w=>`${w.k}: ${w.l.toLowerCase()}, ${w.why}`));
  const nc=nextCatalyst();if(nc)lines.push(`Next catalyst: ${nc.title}, ${new Date(nc.when).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}`);
@@ -993,20 +995,32 @@ function renderSide(){
   +rowv('From 52w high',isNum(F.from_52w_high_pct)?pct(F.from_52w_high_pct,1):'-',F.last_quarter_end?'Latest filed quarter ends '+esc(F.last_quarter_end)+'.':'')
   +`<p class="note" style="margin:8px 0 0">SEC EDGAR filings and the Yahoo price via the feed. Earnings dates go in the Catalysts tab.</p>`):'';
  const fundamentalsSec=sec('fund','Fundamentals',eqF?fsumE:fsum,eqF?fbodyE:fbody);
- // top traders
- const Hc=e.hlc,lastR=a=>a&&a.length?a.at(-1):null,chgR=a=>a&&a.length>1?a.at(-1)-a[0]:null;
+ // top traders: the best traders of THIS asset first, then the overall HL top wallets
+ const Hc=e.hlc,Aa=Hc&&Hc.asset,lastR=a=>a&&a.length?a.at(-1):null,chgR=a=>a&&a.length>1?a.at(-1)-a[0]:null;
  const tp=lastR(e.topP),ta=lastR(e.topA),gl=lastR(e.lsHist);
- const hlLive=Hc&&Hc.status==='live'&&(Hc.longs+Hc.shorts)>0;
- const lean=hlLive?Hc.long_pct:null,against=isNum(lean)&&(long?lean<35:lean>65),with_=isNum(lean)&&(long?lean>65:lean<35);
- const tsum=hlLive?`<span class="${lean>=50?'ac':'op'}">${lean.toFixed(0)}% long</span><b>S/L ${Hc.sl_ratio_notional!=null?Hc.sl_ratio_notional.toFixed(2):'-'}</b>`:tp?`<b>Binance top L/S ${tp.toFixed(2)}</b>`:'<span class="mut">-</span>';
+ const aLive=Aa&&Aa.status==='live'&&Aa.top_n>0,At=aLive?Aa.top_agg:null,aHold=At?At.longs+At.shorts:0;
+ const lean=aHold?At.long_pct:null,against=isNum(lean)&&(long?lean<35:lean>65),with_=isNum(lean)&&(long?lean>65:lean<35);
  const under=(avg,sideL)=>isNum(avg)?(sideL?(e.px<avg?'underwater':'in profit'):(e.px>avg?'underwater':'in profit')):'';
- const tbody=(hlLive?rowv('HL read',`<span class="${against?'dn':with_?'up':'mut'}">${against?'Against you':with_?'With you':'Split'}</span>`,`Top ${Hc.cohort} HL wallets by 30d PnL.${Hc.partial?' First scan still running ('+esc(Hc.progress||'')+'), numbers will grow.':''} ${Hc.holders} hold ${esc(e.coin)}: ${Hc.longs} long, ${Hc.shorts} short.`)
-   +rowv('Notional',`<span class="ac">${fu(Hc.long_notional)}</span> / <span class="op">${fu(Hc.short_notional)}</span>`,`Long vs short. S/L by notional ${Hc.sl_ratio_notional!=null?Hc.sl_ratio_notional.toFixed(2):'-'}, by count ${Hc.sl_ratio_count!=null?Hc.sl_ratio_count.toFixed(2):'-'}.${Hc.net_change!=null?' Net '+(Hc.net_change>=0?'+':'')+fu(Hc.net_change)+' since the last scan.':''}`)
-   +rowv('Avg entry',`${fp(Hc.avg_entry_long)} / ${fp(Hc.avg_entry_short)}`,`Longs ${under(Hc.avg_entry_long,true)||'none'}, shorts ${under(Hc.avg_entry_short,false)||'none'} at ${fp(e.px)}. Unrealized ${fu(Hc.upnl_long)} longs, ${fu(Hc.upnl_short)} shorts.`)
-   +rowv('Liq zones',`${fp(Hc.avg_liq_long)} / ${fp(Hc.avg_liq_short)}`,`Notional-weighted liquidation price of their longs and shorts. Avg leverage ${Hc.avg_lev?Hc.avg_lev.toFixed(1)+'x':'-'}.`)
-   +(Hc.top&&Hc.top.length?`<div class="rk" style="margin-top:10px">Largest positions</div>`+Hc.top.slice(0,5).map(t=>`<div class="tpr"><span class="${t.side==='long'?'ac':'op'}">${t.side==='long'?'L':'S'}</span><span>#${t.rank}</span><span>${fu(t.notional)}</span><span>@ ${fp(t.entry)}</span><span class="${sign(t.upnl)}">${fu(t.upnl)}</span><span class="mut">${t.lev?t.lev+'x':''}</span></div>`).join(''):'')
-   :rowv('HL cohort','-',Hc&&Hc.status&&Hc.status!=='live'?'Feed is '+esc(Hc.status)+'. First results show within a minute.':Hc?'None of the top wallets hold this coin.':'Start sparsity_feed.py to scan the top HL wallets.'))
-  +(e.cls==='equity'?'':rowv('Binance top',tp?`L/S ${tp.toFixed(2)}`:'-',tp?`Top trader positions. S/L ${(1/tp).toFixed(2)}${chgR(e.topP)!=null?', '+(chgR(e.topP)>=0?'+':'')+chgR(e.topP).toFixed(2)+' over the window':''}. Accounts L/S ${ta?ta.toFixed(2):'-'}.`:'No top trader data.')
+ const slx=g=>g&&g.sl_ratio_notional!=null?g.sl_ratio_notional.toFixed(2):'-';
+ const tsum=aHold?`<span class="${lean>=50?'ac':'op'}">${lean.toFixed(0)}% long</span><b>S/L ${slx(At)}</b>`:Aa&&Aa.status!=='live'?'<span class="mut">Collecting</span>':tp?`<b>Binance top L/S ${tp.toFixed(2)}</b>`:'<span class="mut">-</span>';
+ const nm=t=>t.name?esc(t.name):esc(t.addr.slice(0,6)+'…'+t.addr.slice(-4));
+ let tbody='';
+ if(!Hc)tbody+=rowv('Top traders','-','Start sparsity_feed.py to find the top traders of each asset.');
+ else if(!aLive)tbody+=rowv('Asset read','-',`Watching the ${esc(e.coin)} trade tape to find who trades it${Aa&&Aa.seen?`, ${Aa.seen} wallets seen so far`:''}. First read in about two minutes, and it sharpens the longer the server watches this market.`);
+ else{
+  tbody+=rowv('Asset read',aHold?`<span class="${against?'dn':with_?'up':'mut'}">${against?'Against you':with_?'With you':'Split'}</span>`:'<span class="mut">Flat</span>',`The ${Aa.top_n} best ${esc(e.coin)} traders by realized PnL in ${esc(e.coin)}, from ${Aa.scored} wallets scored out of ${Aa.seen} seen trading it. ${aHold?`${aHold} hold it now: ${At.longs} long, ${At.shorts} short.`:'None of them hold it right now.'}`);
+  if(aHold){
+   tbody+=rowv('Notional',`<span class="ac">${fu(At.long_notional)}</span> / <span class="op">${fu(At.short_notional)}</span>`,`S/L by notional ${slx(At)}, by count ${At.sl_ratio_count!=null?At.sl_ratio_count.toFixed(2):'-'}.${At.net_change!=null?' Net '+(At.net_change>=0?'+':'')+fu(At.net_change)+' since the last read.':''}`)
+    +rowv('Avg entry',`${fp(At.avg_entry_long)} / ${fp(At.avg_entry_short)}`,`Their longs are ${under(At.avg_entry_long,true)||'none'}, shorts ${under(At.avg_entry_short,false)||'none'} at ${fp(e.px)}.`)
+    +rowv('Liq zones',`${fp(At.avg_liq_long)} / ${fp(At.avg_liq_short)}`,`Avg leverage ${At.avg_lev?At.avg_lev.toFixed(1)+'x':'-'}.`);
+  }
+  tbody+=`<div class="rk" style="margin-top:10px">Best ${esc(e.coin)} traders</div><div class="tpr th"><span></span><span>#</span><span>${esc(e.coin)} PnL</span><span>Now</span><span>Entry</span><span>uPnL</span></div>`
+   +Aa.top.slice(0,8).map(t=>`<div class="tpr" title="${esc(t.addr)}"><span class="${t.side==='long'?'ac':t.side==='short'?'op':'mut'}">${t.side==='long'?'L':t.side==='short'?'S':'·'}</span><span>${t.asset_rank}</span><span class="up">${fu(t.coin_pnl)}</span><span>${t.side?fu(t.notional):'flat'}</span><span>${t.side?fp(t.entry):''}</span><span class="${sign(t.upnl)}">${t.side?fu(t.upnl):''}</span></div>`).join('');
+  const W=Aa.worst_agg;if(W&&(W.longs+W.shorts))tbody+=rowv('Worst traders',`${W.long_pct.toFixed(0)}% long`,`The biggest losers on ${esc(e.coin)} lean ${W.long_pct>=50?'long':'short'}. Fading them is a classic read.`);
+  const Al=Aa.all_agg;if(Al&&(Al.longs+Al.shorts))tbody+=rowv('Everyone',`${Al.long_pct.toFixed(0)}% long`,`All ${Al.longs+Al.shorts} checked wallets holding ${esc(e.coin)}. S/L ${slx(Al)}.`);
+ }
+ if(Hc&&Hc.status==='live'&&(Hc.longs+Hc.shorts)>0)tbody+=rowv('HL top 150',`${Hc.long_pct.toFixed(0)}% long`,`The overall best HL wallets: ${Hc.longs} long, ${Hc.shorts} short in ${esc(e.coin)}. S/L ${slx(Hc)}.`);
+ tbody+=(e.cls==='equity'?'':rowv('Binance top',tp?`L/S ${tp.toFixed(2)}`:'-',tp?`Top trader positions. S/L ${(1/tp).toFixed(2)}${chgR(e.topP)!=null?', '+(chgR(e.topP)>=0?'+':'')+chgR(e.topP).toFixed(2)+' over the window':''}. Accounts L/S ${ta?ta.toFixed(2):'-'}.`:'No top trader data.')
   +rowv('Binance all',gl?`L/S ${gl.toFixed(2)}`:'-',gl?`All accounts. S/L ${(1/gl).toFixed(2)}. ${gl>2?'Retail leans hard long.':gl<0.8?'Retail leans short.':''}`:''));
  const tradersSec=sec('hl','Top traders',tsum,tbody);
  // context
@@ -1108,7 +1122,7 @@ function drawPlan(){
  const p=e.plan;
  if(S.chart.levels){const used=new Set(p?[...p.cl,...p.T].map(x=>x.p):[]);
   e.levels.filter(l=>!used.has(l.p)&&l.k!=='avwap').sort((a,b)=>Math.abs(a.p-e.px)-Math.abs(b.p-e.px)).slice(0,14).forEach(l=>line(l.p,mut+'99',l.k==='round'?'':l.n,1,1,false))}
- const Hc=e.hlc;if(S.chart.levels&&Hc&&Hc.status==='live'){if(isNum(Hc.avg_entry_long))line(Hc.avg_entry_long,mut+'cc','HL longs avg',2,1,false);if(isNum(Hc.avg_entry_short))line(Hc.avg_entry_short,mut+'cc','HL shorts avg',2,1,false)}
+ const At=e.hlc&&e.hlc.asset&&e.hlc.asset.top_agg;if(S.chart.levels&&At){if(isNum(At.avg_entry_long))line(At.avg_entry_long,mut+'cc','Top longs avg',2,1,false);if(isNum(At.avg_entry_short))line(At.avg_entry_short,mut+'cc','Top shorts avg',2,1,false)}
  if(p){line(p.entry,acc,'Entry',0,2);line(p.stop,opp,'Stop',0,2);p.T.forEach((t,i)=>line(t.p,acc,`T${i+1} ${t.rr.toFixed(1)}R`,2,1))}
  // AVWAP from anchor over chart bars
  const from=BARS.findIndex(b=>b.t>=e.anchorT);
@@ -1257,6 +1271,9 @@ function start(d){if(d&&(d.v===1||d.v===2))S=merge(clone(DEF),d);const h=locatio
  setInterval(()=>{if(document.hidden)return;loadHip3(true).then(()=>{if(isEq()){renderChartBar();if(!E||E.err)renderTradeMore()}}).catch(()=>{})},60000);
  setInterval(()=>{if(S.feed.auto)pullFeed()},60000);
  setInterval(()=>{if(!document.hidden&&S.tab==='trade'&&!ENG_BUSY&&(!E||!E.at||Date.now()-E.at>=hzOf().refresh))runEngine()},15000);
+ // top traders of the open asset: poll the feed every 30s until ready, then every 2 minutes
+ setInterval(async()=>{if(document.hidden||S.tab!=='trade'||!E||E.err||E.score===undefined||!S.feed.url)return;const A=E.hlc&&E.hlc.asset;if(A&&A.status==='live'&&Date.now()-(E.hlcAt||E.at)<120000)return;
+  const id=E.id;try{const h=await j(S.feed.url.replace(/\/$/,'')+'/hl?coin='+encodeURIComponent(id));if(E&&E.id===id&&!h.error){E.hlc=h;E.hlcAt=Date.now();renderSide();renderTradeMore();drawPlan()}}catch(e){}},30000);
  try{window.claude?.hot?.snapshot?.(()=>S)}catch(e){}}
 const hot=window.claude?.hot;
 if(hot&&hot.ready)hot.ready(d=>start(d&&(d.v===1||d.v===2)?d:null));else start(null);
