@@ -2,6 +2,9 @@
 # Pulls the latest version from GitHub and installs it. Runs every 5 minutes via
 # sparsity-update.timer every 30 seconds, or by hand: sudo /opt/sparsity/update.sh
 set -eu
+# one run at a time: the timer and a manual run must not fetch at once
+exec 9>/run/sparsity-update.lock
+flock -n 9 || exit 0
 APP=/opt/sparsity
 SRCDIR=$APP/src
 cd "$SRCDIR"
@@ -26,7 +29,4 @@ if echo "$CHANGED" | grep -qE 'sparsity_feed.py|all'; then
   echo "Updated to ${NEW:0:7}, feed restarted"
 else
   echo "Updated to ${NEW:0:7}"
-fi
-if echo "$CHANGED" | grep -q install.sh; then
-  echo "install.sh changed. Run: cd $SRCDIR && sudo bash install.sh"
 fi
